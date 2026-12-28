@@ -130,10 +130,10 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
       }
 
       // ---------------------------------------------------- background frame
-      ctx.fillStyle = '#0b0820';
+      ctx.fillStyle = '#0d0f13';
       roundRect(ctx, 0.5, 0.5, W - 1, H - 1, 14);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
       ctx.lineWidth = 1;
       ctx.stroke();
       // faint center line + band dividers
