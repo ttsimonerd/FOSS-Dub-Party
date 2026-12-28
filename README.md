@@ -32,7 +32,8 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 - **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
 - **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, noise processing presets, and mic test.
 - **In Turns mode** — actors record one at a time in story order instead of all at once.
-- **Made for households & phones** — fully responsive, reconnect-and-rejoin with a saved seat, host migration if the host drops.
+- **Five themes + reduced motion** — pick **Studio Night** (default), **Daylight**, **Ocean**, **Ember** or **Cinema** in the profile popup (click your name at the top of the home page or a room). The same popup has a **Reduce motion** switch. Choices are saved in your browser and applied before the first paint, so there is no flash. The waveform guide board follows the theme; the pink waveform, orange pitch line and cyan live mic stay the same.
+- **Made for households & phones** — every page adapts to the window, from wide desktop down to small phones (no sideways scrolling), with reconnect-and-rejoin on a saved seat and host migration if the host drops.
 - **No required external services** — one Node process, in-memory rooms, local JSON + file storage. No database, no tracking. Discord is completely optional.
 
 ### What's new compared to the original inspiration
@@ -249,7 +250,7 @@ Only upload videos you have the right to share. Keep it friendly.
 │   │                   MicSettings, Bits (modal/avatar/toasts…)
 │   ├── lib/            audio.ts (mic, capture, decode, WAV render, audio ctx), guide.ts (line waveform
 │   │                   + pitch analysis), score.ts, socket.ts, actions.ts, util.ts
-│   ├── styles.css      Hand-written design system (no CSS framework)
+│   ├── styles.css      Hand-written design system (no CSS framework): theme tokens for the five palettes, fluid layout, container queries
 │   ├── App.tsx         Routing, socket lifecycle, session rejoin
 │   └── main.tsx        Entry point + fonts
 ├── tests/
@@ -263,7 +264,7 @@ Only upload videos you have the right to share. Keep it friendly.
 
 ### How it works
 
-- **Stack:** Node 22, Express 5, Socket.IO 4, React 19, Vite 8, TypeScript 5.9. Plain ESM JavaScript on the server; hand-written CSS; self-hosted fonts (Anton + Inter via `@fontsource`). No native dependencies.
+- **Stack:** Node 22, Express 5, Socket.IO 4, React 19, Vite 8, TypeScript 5.9. Plain ESM JavaScript on the server; hand-written CSS with theme tokens (all colours come from CSS custom properties, one set per theme); self-hosted fonts (Anton + Inter via `@fontsource`). No native dependencies.
 - **Rooms are server-authoritative and in-memory.** The server owns phases, casting, takes metadata, timers, votes and results, and broadcasts a serialized `room:state` snapshot to everyone in the room. Client clocks are mapped to the server clock (`serverNow`) so the premiere starts at the same moment on every screen.
 - **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score, live waveform/pitch/meter). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately at the server's pass start time.
 - **Video clips:** the stage is a plain `<video>` element. Folder clips are served from `/clips/<file>` with range requests; the recording screen decodes the clip's own audio track with `decodeAudioData` (cached per clip) and analyses each line into loudness peaks and a pitch contour (`src/lib/guide.ts`) for the `LineGuide` canvas. The original video stays muted while recording; *Hear original* unmutes it for one playback as a hint.
@@ -294,7 +295,7 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 
 ## 🔒 Privacy & operational notes
 
-- **No accounts, no analytics, no third-party requests** — unless you choose to log in with Discord. Your stage name, emoji, colour and mic preferences live in `localStorage`; your seat token lives in `sessionStorage`.
+- **No accounts, no analytics, no third-party requests** — unless you choose to log in with Discord. Your stage name, emoji, colour, chosen theme, reduced-motion setting and mic preferences live in `localStorage`; your seat token lives in `sessionStorage`.
 - **Optional Discord login:** when enabled and used, Discord receives the OAuth request; this server stores your Discord id, username, display name, guild nickname and avatar URL in a signed HttpOnly cookie. Avatars are loaded from `cdn.discordapp.com` (only URLs on that host are accepted); the server never talks to Discord except for the OAuth token/profile exchange and for the optional bot connection. Log out to delete the cookie from your browser.
 - **Uploaded videos and community clips are public** on your server (served from `/uploads/…`) and can be listed by anyone using the same server. Clip deletion requires the creator token stored in the creator's browser.
 - **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 8 characters and 40 lines per custom clip, 500 custom clips.
