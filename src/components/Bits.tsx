@@ -1,0 +1,197 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { AVATAR_COLORS, AVATAR_EMOJIS, cls } from '../lib/util';
+import { onToast, type ToastItem } from '../lib/toast';
+
+export function Avatar({
+  emoji,
+  color,
+  size = 40,
+  dim,
+  ring,
+  className,
+}: {
+  emoji: string;
+  color: string;
+  size?: number;
+  dim?: boolean;
+  ring?: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cls('avatar', dim && 'is-dim', ring && 'is-ring', className)}
+      style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.52) }}
+      aria-hidden="true"
+    >
+      {emoji}
+    </span>
+  );
+}
+
+export function Toaster() {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  useEffect(
+    () =>
+      onToast((item) => {
+        setItems((prev) => {
+          if (item.text === '\u0000dismiss') return prev.filter((i) => i.id !== item.id);
+          return [...prev.filter((i) => i.id !== item.id), item].slice(-4);
+        });
+      }),
+    [],
+  );
+  return (
+    <div className="toaster" role="status" aria-live="polite">
+      {items.map((t) => (
+        <div key={t.id} className={cls('toast', `toast-${t.kind}`)}>
+          {t.kind === 'err' ? '⚠️ ' : t.kind === 'ok' ? '✅ ' : '💬 '}
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Modal({
+  open,
+  title,
+  onClose,
+  children,
+  wide,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={cls('modal', wide && 'modal-wide')} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="modal-head">
+          <h3>{title}</h3>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function EmojiPicker({
+  value,
+  color,
+  onChange,
+  onColor,
+}: {
+  value: string;
+  color?: string;
+  onChange: (emoji: string) => void;
+  onColor?: (color: string) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const emojis = showAll ? AVATAR_EMOJIS : AVATAR_EMOJIS.slice(0, 12);
+  return (
+    <div className="emoji-picker">
+      <div className="emoji-grid" role="group" aria-label="Pick an avatar">
+        {emojis.map((e) => (
+          <button
+            type="button"
+            key={e}
+            className={cls('emoji-choice', value === e && 'is-active')}
+            onClick={() => onChange(e)}
+            aria-pressed={value === e}
+            aria-label={`Avatar ${e}`}
+          >
+            {e}
+          </button>
+        ))}
+        <button type="button" className="emoji-choice emoji-more" onClick={() => setShowAll((s) => !s)} aria-label="More avatars">
+          {showAll ? '▲' : '⋯'}
+        </button>
+      </div>
+      {onColor && (
+        <div className="color-row" role="group" aria-label="Pick a color">
+          {AVATAR_COLORS.map((c) => (
+            <button
+              type="button"
+              key={c}
+              className={cls('color-dot', color === c && 'is-active')}
+              style={{ background: c }}
+              onClick={() => onColor(c)}
+              aria-label={`Color ${c}`}
+              aria-pressed={color === c}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      className={cls('toggle-row', checked && 'is-on')}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="toggle-track" aria-hidden="true">
+        <span className="toggle-thumb" />
+      </span>
+      <span className="toggle-text">
+        <span className="toggle-label">{label}</span>
+        {hint && <span className="toggle-hint">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
+export function Progress({ value, label }: { value: number; label?: string }) {
+  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
+  return (
+    <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={label || 'Progress'}>
+      <div className="progress-fill" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+export function ScorePill({ score }: { score: number }) {
+  const tone = score >= 75 ? 'good' : score >= 45 ? 'mid' : 'low';
+  return <span className={cls('score-pill', `score-${tone}`)}>{score}</span>;
+}
+
+export function Spinner({ label }: { label?: string }) {
+  return (
+    <div className="spinner-wrap">
+      <span className="spinner" aria-hidden="true" />
+      {label && <span className="muted">{label}</span>}
+    </div>
+  );
+}

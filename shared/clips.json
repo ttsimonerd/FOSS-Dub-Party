@@ -1,0 +1,149 @@
+[
+  {
+    "id": "lunar-diner",
+    "title": "Lunar Diner",
+    "tagline": "The soup of the day is also the planet below us.",
+    "emoji": "🥞",
+    "theme": "space",
+    "duration": 26.5,
+    "characters": [
+      { "id": "mabel", "name": "Mabel", "emoji": "👩‍🚀", "color": "#ffd23f", "pitch": 1.25 },
+      { "id": "rook", "name": "Rook", "emoji": "🧑‍🚀", "color": "#35d4f0", "pitch": 0.85 },
+      { "id": "glorp", "name": "Glorp", "emoji": "👽", "color": "#ff6fb5", "pitch": 1.55 }
+    ],
+    "lines": [
+      { "characterId": "mabel", "text": "Welcome to Lunar Diner! The soup of the day is... also the planet below us.", "start": 0.8, "end": 4.0 },
+      { "characterId": "rook", "text": "I'll take a coffee. Black. Like the endless void.", "start": 4.6, "end": 7.3 },
+      { "characterId": "glorp", "text": "Excuse me, is this egg from a chicken, or from the laboratory?", "start": 7.8, "end": 11.2 },
+      { "characterId": "mabel", "text": "Does it matter? It's three credits.", "start": 11.7, "end": 13.9 },
+      { "characterId": "rook", "text": "Wait. My coffee is floating away.", "start": 14.5, "end": 16.9 },
+      { "characterId": "glorp", "text": "That's not your coffee. That's the asteroid appetizer.", "start": 17.5, "end": 20.7 },
+      { "characterId": "mabel", "text": "Check, please! And please stop licking the gravity.", "start": 21.2, "end": 24.4 }
+    ]
+  },
+  {
+    "id": "three-am-infomercial",
+    "title": "The 3 A.M. Infomercial",
+    "tagline": "Order now and we'll erase your entire inbox.",
+    "emoji": "📺",
+    "theme": "studio",
+    "duration": 22.0,
+    "characters": [
+      { "id": "chip", "name": "Chip", "emoji": "🕺", "color": "#ffd23f", "pitch": 1.1 },
+      { "id": "doreen", "name": "Doreen", "emoji": "👵", "color": "#c084fc", "pitch": 1.4 }
+    ],
+    "lines": [
+      { "characterId": "chip", "text": "Are you tired of waking up at three in the morning to think about that one email?", "start": 0.7, "end": 4.2 },
+      { "characterId": "doreen", "text": "Hello? Is this the commercial?", "start": 4.7, "end": 6.7 },
+      { "characterId": "chip", "text": "Introducing the Midnight Eraser! One press and the email is gone forever!", "start": 7.2, "end": 10.9 },
+      { "characterId": "doreen", "text": "I just wanted to order a pillow.", "start": 11.4, "end": 13.5 },
+      { "characterId": "chip", "text": "And that's not all! Order now and we'll erase your entire inbox!", "start": 14.0, "end": 17.6 },
+      { "characterId": "doreen", "text": "I don't have an inbox. I have a landline.", "start": 18.1, "end": 21.0 }
+    ]
+  },
+  {
+    "id": "dungeon-intern",
+    "title": "Dungeon Intern",
+    "tagline": "The door is breathing. Should it be breathing?",
+    "emoji": "🧙",
+    "theme": "dungeon",
+    "duration": 20.5,
+    "characters": [
+      { "id": "thaldar", "name": "Thaldar", "emoji": "🧙‍♂️", "color": "#c084fc", "pitch": 0.75 },
+      { "id": "pip", "name": "Pip", "emoji": "🧑‍💼", "color": "#4ade80", "pitch": 1.35 }
+    ],
+    "lines": [
+      { "characterId": "thaldar", "text": "Welcome, intern. Today you will guard the door to the realm of eternal doom.", "start": 0.7, "end": 4.1 },
+      { "characterId": "pip", "text": "Great. Is there a lunch break?", "start": 4.6, "end": 6.7 },
+      { "characterId": "thaldar", "text": "The door does not eat lunch, so neither shall you.", "start": 7.2, "end": 10.5 },
+      { "characterId": "pip", "text": "The door is breathing. Should it be breathing?", "start": 11.0, "end": 13.8 },
+      { "characterId": "thaldar", "text": "Only when it is nervous. Try to look confident.", "start": 14.3, "end": 17.5 },
+      { "characterId": "pip", "text": "I'm going to need a bigger stapler.", "start": 17.9, "end": 20.0 }
+    ]
+  },
+  {
+    "id": "last-slice",
+    "title": "The Last Slice",
+    "tagline": "It was the dog. You don't have a dog.",
+    "emoji": "🍕",
+    "theme": "apartment",
+    "duration": 24.0,
+    "characters": [
+      { "id": "ana", "name": "Ana", "emoji": "🧑‍🎤", "color": "#35d4f0", "pitch": 1.25 },
+      { "id": "dev", "name": "Dev", "emoji": "🧑‍🦱", "color": "#fb923c", "pitch": 0.9 },
+      { "id": "nana", "name": "Nana", "emoji": "👵", "color": "#ff6fb5", "pitch": 1.5 }
+    ],
+    "lines": [
+      { "characterId": "ana", "text": "Okay. We need to talk about the pizza situation.", "start": 0.7, "end": 3.4 },
+      { "characterId": "dev", "text": "I thought we agreed to share it.", "start": 3.9, "end": 6.1 },
+      { "characterId": "ana", "text": "We agreed to share it. You ate it. That's not sharing.", "start": 6.6, "end": 10.0 },
+      { "characterId": "dev", "text": "I left you the crust. I thought that was very generous.", "start": 10.5, "end": 13.5 },
+      { "characterId": "nana", "text": "Hello? I'm on the video call! Who ate the last slice?", "start": 14.0, "end": 17.4 },
+      { "characterId": "dev", "text": "It was the dog.", "start": 17.9, "end": 19.7 },
+      { "characterId": "nana", "text": "You don't have a dog. Put me back on the big screen!", "start": 20.2, "end": 23.3 }
+    ]
+  },
+  {
+    "id": "alien-hoa",
+    "title": "Alien HOA",
+    "tagline": "The saucer is double-parked. I'm calling the city.",
+    "emoji": "🛸",
+    "theme": "suburb",
+    "duration": 23.0,
+    "characters": [
+      { "id": "brenda", "name": "Brenda", "emoji": "👩‍💼", "color": "#ff6fb5", "pitch": 1.3 },
+      { "id": "zorg", "name": "Zorg", "emoji": "👽", "color": "#4ade80", "pitch": 0.8 },
+      { "id": "taxi", "name": "Taxi", "emoji": "🤖", "color": "#ffd23f", "pitch": 1.6 }
+    ],
+    "lines": [
+      { "characterId": "brenda", "text": "Zorg, the homeowners association asked you to stop parking your saucer on the lawn.", "start": 0.7, "end": 4.2 },
+      { "characterId": "zorg", "text": "It is not a saucer. It is a compact hatchback.", "start": 4.7, "end": 7.4 },
+      { "characterId": "taxi", "text": "Greetings, Earthlings! We come in peace and slightly over the speed limit.", "start": 7.9, "end": 11.4 },
+      { "characterId": "brenda", "text": "You're double-parked. I'm going to have to call the city.", "start": 11.9, "end": 15.0 },
+      { "characterId": "zorg", "text": "Please, do not call the city. They have lasers.", "start": 15.5, "end": 18.4 },
+      { "characterId": "taxi", "text": "Can we at least keep the tractor beam? The neighbors love it.", "start": 18.9, "end": 22.3 }
+    ]
+  },
+  {
+    "id": "detective-goose",
+    "title": "Detective Goose",
+    "tagline": "Everybody talks on the pier. Even the statues.",
+    "emoji": "🕵️",
+    "theme": "citynight",
+    "duration": 21.0,
+    "characters": [
+      { "id": "goose", "name": "Goose", "emoji": "🦢", "color": "#ffd23f", "pitch": 0.8 },
+      { "id": "max", "name": "Max", "emoji": "🐦", "color": "#c084fc", "pitch": 1.45 }
+    ],
+    "lines": [
+      { "characterId": "goose", "text": "It was raining. It's always raining when someone steals the breadcrumbs.", "start": 0.7, "end": 4.1 },
+      { "characterId": "max", "text": "I ain't telling you nothing, goose.", "start": 4.6, "end": 6.8 },
+      { "characterId": "goose", "text": "Everybody talks on the pier, Max. Even the statues.", "start": 7.3, "end": 10.5 },
+      { "characterId": "max", "text": "Fine. It was the seagull. He works alone.", "start": 11.0, "end": 13.7 },
+      { "characterId": "goose", "text": "The seagull works for the pelican. And the pelican works for me.", "start": 14.2, "end": 17.8 },
+      { "characterId": "max", "text": "That's a lot of birds for one breadcrumb.", "start": 18.3, "end": 20.6 }
+    ]
+  },
+  {
+    "id": "tiny-heist",
+    "title": "Tiny Heist",
+    "tagline": "I'm not a raccoon. I'm a very small man in a hat.",
+    "emoji": "💎",
+    "theme": "museum",
+    "duration": 22.5,
+    "characters": [
+      { "id": "sly", "name": "Sly", "emoji": "🦝", "color": "#35d4f0", "pitch": 1.15 },
+      { "id": "dot", "name": "Dot", "emoji": "🐰", "color": "#ff6fb5", "pitch": 1.5 },
+      { "id": "guard", "name": "Guard", "emoji": "👮", "color": "#ffd23f", "pitch": 0.9 }
+    ],
+    "lines": [
+      { "characterId": "sly", "text": "Okay, team. The diamond is in that glass case. Dot, keep watch.", "start": 0.6, "end": 3.8 },
+      { "characterId": "dot", "text": "There's a guard right behind you. He's reading your sign.", "start": 4.3, "end": 7.3 },
+      { "characterId": "guard", "text": "Excuse me, sir. The exhibit is closed for the night.", "start": 7.8, "end": 10.6 },
+      { "characterId": "sly", "text": "I'm not a raccoon. I'm a very small man in a hat.", "start": 11.1, "end": 14.1 },
+      { "characterId": "guard", "text": "A very small man with a tail. I'll call the manager.", "start": 14.6, "end": 17.5 },
+      { "characterId": "dot", "text": "He's gone to get the net! Grab the shiny thing!", "start": 18.0, "end": 20.7 },
+      { "characterId": "sly", "text": "I already ate the shiny thing.", "start": 21.0, "end": 22.3 }
+    ]
+  }
+]

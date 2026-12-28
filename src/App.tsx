@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MicPrefs, Profile, RoomState, Session } from './types';
+import { emit, socket } from './lib/socket';
+import { loadMicPrefs, loadProfile, loadSession, saveMicPrefs, saveProfile, saveSession } from './lib/util';
+import { toast } from './lib/toast';
+import { Toaster } from './components/Bits';
+import { ReactionLayer } from './components/ReactionLayer';
+import { Home } from './pages/Home';
+import { Room } from './pages/Room';
+import { Maker } from './pages/Maker';
+
+type Ack = {
+  ok?: boolean;
+  error?: string;
+  code?: string;
+  playerId?: string;
+  token?: string;
+  state?: RoomState;
+};
+
+export function App() {
+  const [path, setPath] = useState(() => window.location.pathname);
+  const [profile, setProfileState] = useState<Profile>(() => loadProfile());
+  const [mic, setMicState] = useState<MicPrefs>(() => loadMicPrefs());
+  const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [connected, setConnected] = useState(() => socket.connected);
+  const [bootstrapped, setBootstrapped] = useState(false);
+
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const pathRef = useRef(path);
+  pathRef.current = path;
+
+  const navigate = useCallback((to: string) => {
+    if (to !== window.location.pathname) window.history.pushState({}, '', to);
+    setPath(window.location.pathname);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const updateProfile = useCallback((p: Profile) => {
+    setProfileState(p);
+    saveProfile(p);
+  }, []);
+
+  const updateMic = useCallback((m: MicPrefs) => {
+    setMicState(m);
+    saveMicPrefs(m);
+  }, []);
+
+  const storeAck = useCallback((res: Ack): boolean => {
+    if (!res || res.error || !res.code || !res.playerId || !res.token) return false;
+    const s: Session = { code: res.code, playerId: res.playerId, token: res.token };
+    saveSession(s);
+    setSession(s);
+    if (res.state) setRoom(res.state);
+    return true;
+  }, []);
+
+  // Socket lifecycle: (re)join the saved party on connect, track state, handle closes.
+  useEffect(() => {
+    const rejoin = async () => {
+      const sess = sessionRef.current;
+      if (!sess) {
+        setBootstrapped(true);
+        return;
+      }
+      const res = await emit<Ack>('room:join', { code: sess.code, token: sess.token, ...profileRef.current });
+      if (res.error) {
+        // If a rejoin fails because the room is full (e.g. round in progress), keep the seat info for a retry; otherwise drop it.
+        if (/full/i.test(res.error)) {
+          setBootstrapped(true);
+          return;
+        }
+        saveSession(null);
+        setSession(null);
+        setRoom(null);
+        if (pathRef.current.startsWith('/r/')) toast('That party has closed.', 'info');
+      } else {
+        storeAck(res);
+      }
+      setBootstrapped(true);
+    };
+    const onConnect = () => {
+      setConnected(true);
+      setBootstrapped(false);
+      void rejoin();
+    };
+    const onDisconnect = () => setConnected(false);
+    const onState = (s: RoomState) => {
+      const sess = sessionRef.current;
+      if (sess && s.code === sess.code) setRoom(s);
+    };
+    const onClosed = ({ reason }: { reason?: string }) => {
+      if (!sessionRef.current) return;
+      saveSession(null);
+      setSession(null);
+      setRoom(null);
+      if (pathRef.current.startsWith('/r/')) {
+        toast(reason === 'everyone left' ? 'The party closed because everyone left.' : 'The party has closed.', 'info');
+        navigate('/');
+      }
+    };
+    const onReplaced = () =>
+      toast('You opened Dub Party in another tab — this tab was disconnected from the party.', 'info');
+
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    socket.on('room:state', onState);
+    socket.on('room:closed', onClosed);
+    socket.on('room:replaced', onReplaced);
+    if (socket.connected) {
+      setConnected(true);
+      void rejoin();
+    }
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.off('room:state', onState);
+      socket.off('room:closed', onClosed);
+      socket.off('room:replaced', onReplaced);
+    };
+  }, [navigate, storeAck]);
+
+  const createParty = useCallback(
+    async (opts: { isPublic?: boolean; solo?: boolean } = {}): Promise<boolean> => {
+      if (!profileRef.current.name.trim()) {
+        toast('Pick a stage name first so friends know who is talking.', 'err');
+        return false;
+      }
+      const res = await emit<Ack>('room:create', { ...profileRef.current, ...opts });
+      if (res.error) {
+        toast(res.error, 'err');
+        return false;
+      }
+      storeAck(res);
+      if (res.code) navigate(`/r/${res.code}`);
+      return true;
+    },
+    [navigate, storeAck],
+  );
+
+  const joinParty = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!profileRef.current.name.trim()) {
+        toast('Pick a stage name first so friends know who is talking.', 'err');
+        return false;
+      }
+      const clean = code.trim().toUpperCase();
+      const res = await emit<Ack>('room:join', { ...profileRef.current, code: clean });
+      if (res.error) {
+        toast(res.error, 'err');
+        return false;
+      }
+      storeAck(res);
+      if (res.code) navigate(`/r/${res.code}`);
+      return true;
+    },
+    [navigate, storeAck],
+  );
+
+  const quickMatch = useCallback(async (): Promise<boolean> => {
+    if (!profileRef.current.name.trim()) {
+      toast('Pick a stage name first so friends know who is talking.', 'err');
+      return false;
+    }
+    const res = await emit<Ack & { created?: boolean }>('room:quickMatch', { ...profileRef.current });
+    if (res.error) {
+      toast(res.error, 'err');
+      return false;
+    }
+    storeAck(res);
+    if (res.code) navigate(`/r/${res.code}`);
+    toast(res.created ? 'No open party found — you are hosting a new one!' : 'Matched! Jumping into a party.', 'ok');
+    return true;
+  }, [navigate, storeAck]);
+
+  const leaveParty = useCallback(async () => {
+    await emit('room:leave', {});
+    saveSession(null);
+    setSession(null);
+    setRoom(null);
+    navigate('/');
+  }, [navigate]);
+
+  const roomMatch = path.match(/^\/r\/([A-Za-z0-9]{1,8})/);
+  let page;
+  if (roomMatch) {
+    const code = roomMatch[1].toUpperCase();
+    page = (
+      <Room
+        code={code}
+        room={room && room.code === code ? room : null}
+        session={session}
+        connected={connected}
+        bootstrapped={bootstrapped}
+        profile={profile}
+        onProfile={updateProfile}
+        mic={mic}
+        onMic={updateMic}
+        joinParty={joinParty}
+        leaveParty={leaveParty}
+        navigate={navigate}
+      />
+    );
+  } else if (/^\/maker\/?$/.test(path)) {
+    page = <Maker navigate={navigate} profile={profile} />;
+  } else {
+    page = (
+      <Home
+        profile={profile}
+        onProfile={updateProfile}
+        mic={mic}
+        onMic={updateMic}
+        createParty={createParty}
+        joinParty={joinParty}
+        quickMatch={quickMatch}
+        navigate={navigate}
+        connected={connected}
+        hasSession={!!session}
+        onResume={() => session && navigate(`/r/${session.code}`)}
+      />
+    );
+  }
+
+  return (
+    <>
+      <div className="app-bg" aria-hidden="true" />
+      {page}
+      <ReactionLayer />
+      <Toaster />
+    </>
+  );
+}

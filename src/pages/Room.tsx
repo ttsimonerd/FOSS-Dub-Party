@@ -1,0 +1,229 @@
+import { useState } from 'react';
+import type { MicPrefs, Profile, RoomState, Session } from '../types';
+import { toast } from '../lib/toast';
+import { cls, copyText, playerById, roomLink } from '../lib/util';
+import { Avatar, EmojiPicker, Modal, Spinner } from '../components/Bits';
+import { MicSettings } from '../components/MicSettings';
+import { Lobby } from '../components/Lobby';
+import { Recorder } from '../components/Recorder';
+import { GreenRoom } from '../components/GreenRoom';
+import { Premiere } from '../components/Premiere';
+import { Voting } from '../components/Voting';
+import { Results } from '../components/Results';
+
+type Props = {
+  code: string;
+  room: RoomState | null;
+  session: Session | null;
+  connected: boolean;
+  bootstrapped: boolean;
+  profile: Profile;
+  onProfile: (p: Profile) => void;
+  mic: MicPrefs;
+  onMic: (m: MicPrefs) => void;
+  joinParty: (code: string) => Promise<boolean>;
+  leaveParty: () => Promise<void>;
+  navigate: (to: string) => void;
+};
+
+export function Room(props: Props) {
+  const { code, room, session, connected, profile, onProfile, mic, onMic, joinParty, leaveParty, navigate } = props;
+  const [showMic, setShowMic] = useState(false);
+
+  if (!room || room.code !== code || !session || session.code !== code) {
+    if (session?.code === code) {
+      return (
+        <div className="page gate-page">
+          <div className="card gate-card">
+            {connected ? <Spinner label={`Reconnecting to party ${code}…`} /> : <Spinner label="Connecting to the party server…" />}
+            <p className="small muted">If the party closed while you were away, you will be sent back home.</p>
+            <div className="btn-row center">
+              <button type="button" className="btn btn-ghost" onClick={() => void leaveParty()}>
+                Leave party
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <JoinGate code={code} profile={profile} onProfile={onProfile} joinParty={joinParty} navigate={navigate} connected={connected} />;
+  }
+
+  const me = session.playerId;
+  const mePlayer = playerById(room, me);
+  if (!mePlayer) {
+    return (
+      <div className="page gate-page">
+        <div className="card gate-card">
+          <h2>You are not on the guest list anymore</h2>
+          <p className="muted">The host may have removed you, or this seat expired. Join again with the code {code} or head home.</p>
+          <div className="btn-row center">
+            <button type="button" className="btn btn-yellow" onClick={() => void leaveParty()}>
+              Back to home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isHost = room.hostId === me;
+  const steps = room.isSolo ? ['Lobby', 'Record', 'Premiere', 'Results'] : ['Lobby', 'Record', 'Premiere', 'Vote', 'Results'];
+  const stepKey = room.isSolo && room.phase === 'voting' ? 'Results' : ({ lobby: 'Lobby', recording: 'Record', premiere: 'Premiere', voting: 'Vote', results: 'Results' } as const)[room.phase];
+  const stepIndex = steps.indexOf(stepKey);
+
+  const inRecorder =
+    room.phase === 'recording' &&
+    !mePlayer.isSpectator &&
+    !mePlayer.done &&
+    (!room.settings.inTurns || room.turnPlayerId === me);
+
+  const leave = async () => {
+    if (window.confirm('Leave this party? In the lobby your seat is freed. During a round you can rejoin with the party code.')) {
+      await leaveParty();
+    }
+  };
+
+  const share = async () => {
+    const ok = await copyText(roomLink(room.code));
+    toast(ok ? 'Invite link copied!' : 'Could not copy the link.', ok ? 'ok' : 'err');
+  };
+
+  return (
+    <div className="page room-page">
+      <header className="room-header">
+        <div className="room-header-left">
+          <button type="button" className="brand brand-btn" onClick={() => navigate('/')} title="Back to the home page (keeps your seat)">
+            <span className="brand-mark" aria-hidden="true">🎙️</span>
+            <span className="brand-text">
+              DUB <span className="brand-accent">PARTY</span>
+            </span>
+          </button>
+          <div className="room-code-chip">
+            <span className="small muted">Code</span>
+            <strong className="mono room-code-text">{room.code}</strong>
+            <button type="button" className="icon-btn" onClick={() => void share()} aria-label="Copy invite link" title="Copy invite link">
+              🔗
+            </button>
+            {room.isSolo && <span className="pill pill-pink small">Solo</span>}
+            {!room.isSolo && room.isPublic && room.phase === 'lobby' && <span className="pill pill-cyan small">🌐 Public</span>}
+          </div>
+        </div>
+
+        <ol className="stepper" aria-label="Game phases">
+          {steps.map((s, i) => (
+            <li key={s} className={cls('step', i === stepIndex && 'is-current', i < stepIndex && 'is-past')} aria-current={i === stepIndex ? 'step' : undefined}>
+              <span className="step-index">{i < stepIndex ? '✓' : i + 1}</span>
+              <span className="step-name">{s}</span>
+            </li>
+          ))}
+        </ol>
+
+        <div className="room-header-right">
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowMic(true)} aria-label="Microphone settings">
+            🎤
+          </button>
+          <span className="me-chip" title={`${mePlayer.name}${isHost ? ' (host)' : ''}`}>
+            <Avatar emoji={mePlayer.emoji} color={mePlayer.color} size={28} />
+            <span className="me-name">
+              {mePlayer.name}
+              {isHost ? ' 👑' : ''}
+            </span>
+          </span>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => void leave()}>
+            Leave
+          </button>
+        </div>
+      </header>
+
+      {!connected && (
+        <div className="conn-banner" role="status">
+          ⚡ Connection lost — reconnecting… Your seat is held. If this stays, reload the page.
+        </div>
+      )}
+
+      <main className="room-main">
+        {room.phase === 'lobby' && <Lobby room={room} me={me} isHost={isHost} />}
+        {room.phase === 'recording' &&
+          (inRecorder ? (
+            <Recorder room={room} me={me} isHost={isHost} mic={mic} onOpenMicSettings={() => setShowMic(true)} />
+          ) : (
+            <GreenRoom room={room} me={me} isHost={isHost} />
+          ))}
+        {room.phase === 'premiere' && room.premiere && <Premiere room={room} me={me} isHost={isHost} />}
+        {room.phase === 'voting' && room.voting && <Voting room={room} me={me} isHost={isHost} />}
+        {room.phase === 'results' && room.results && <Results room={room} me={me} isHost={isHost} />}
+      </main>
+
+      <Modal open={showMic} title="Microphone settings" onClose={() => setShowMic(false)}>
+        <MicSettings mic={mic} onMic={onMic} />
+      </Modal>
+    </div>
+  );
+}
+
+function JoinGate({
+  code,
+  profile,
+  onProfile,
+  joinParty,
+  navigate,
+  connected,
+}: {
+  code: string;
+  profile: Profile;
+  onProfile: (p: Profile) => void;
+  joinParty: (code: string) => Promise<boolean>;
+  navigate: (to: string) => void;
+  connected: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const join = async () => {
+    if (busy) return;
+    if (!profile.name.trim()) {
+      toast('Pick a stage name first so friends know who is talking.', 'err');
+      return;
+    }
+    setBusy(true);
+    await joinParty(code);
+    setBusy(false);
+  };
+  const clean = code.replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return (
+    <div className="page gate-page">
+      <div className="card gate-card">
+        <span className="eyebrow">You are invited</span>
+        <h2>
+          Join party <span className="mono hl-yellow">{clean}</span>
+        </h2>
+        <p className="muted small">Pick how you want to appear, then jump into the lobby. You can be a spectator if the cast is full.</p>
+        <div className="profile-preview">
+          <Avatar emoji={profile.emoji} color={profile.color} size={56} />
+          <div className="field grow">
+            <label htmlFor="gate-name">Stage name</label>
+            <input
+              id="gate-name"
+              value={profile.name}
+              maxLength={16}
+              placeholder="e.g. DJ McScreech"
+              onChange={(e) => onProfile({ ...profile, name: e.target.value.slice(0, 16) })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void join();
+              }}
+            />
+          </div>
+        </div>
+        <EmojiPicker value={profile.emoji} color={profile.color} onChange={(emoji) => onProfile({ ...profile, emoji })} onColor={(color) => onProfile({ ...profile, color })} />
+        <div className="btn-row wrap center">
+          <button type="button" className="btn btn-big btn-yellow" onClick={() => void join()} disabled={busy || !connected}>
+            {busy ? 'Joining…' : '🎉 Join the party'}
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => navigate('/')}>
+            Back home
+          </button>
+        </div>
+        {!connected && <span className="small muted center">Waiting for the server…</span>}
+      </div>
+    </div>
+  );
+}
