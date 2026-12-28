@@ -107,14 +107,18 @@ docker run -d --name dub-party -p 3000:3000 \
 
 ## ☁️ Deploy on Coolify (and other easy hosts)
 
-**Coolify** (self-hosted PaaS):
+**Coolify** (self-hosted PaaS) — click-by-click:
 
-1. Push this repo to GitHub/GitLab (or use a public repo URL).
-2. In Coolify: **Projects → your project → + New Resource**.
-3. Pick **Docker Compose** (uses `docker-compose.yml` as-is) **or** **Dockerfile** with build context `/`.
-4. Port: `3000`. Domain: your HTTPS domain (Coolify provisions Let's Encrypt automatically). WebSockets work out of the box.
-5. For the Compose route, keep the named volume `dubparty-data` so uploaded clips survive redeploys. For the Dockerfile route, add a persistent volume with target `/app/data`.
-6. Deploy. Open your domain, host a party and share the link. 🎉
+1. The code lives in a **private** GitHub repo (`ttsimonerd/FOSS-Dub-Party`). In the repo: **Settings → Deploy keys → Add deploy key** and paste a new SSH public key (or install the Coolify GitHub App for the repo). Coolify needs read access to clone.
+2. In Coolify: **Projects → your project → + New Resource → Private Repository (with GitHub App)** or **Public Repository → Docker Compose / Dockerfile** as your setup. Repository URL: `https://github.com/ttsimonerd/FOSS-Dub-Party` (or `git@github.com:ttsimonerd/FOSS-Dub-Party.git`), branch `main`.
+3. Build pack:
+   - **Docker Compose** (recommended): Compose file `/docker-compose.yml`. Keep the named volume `dubparty-data` → `/app/data`, so uploaded clips survive redeploys. Set the port to `3000`.
+   - **Dockerfile** (alternative): base directory `/`, Dockerfile `/Dockerfile`. Set port `3000`, health check path `/healthz`, and add a persistent volume with target `/app/data`.
+4. **Domains**: enter your HTTPS domain for port `3000`. Coolify gets a Let's Encrypt certificate automatically. WebSockets for `/socket.io/` work through Coolify's proxy with no extra settings.
+5. **Environment** (optional): `DATA_DIR=/app/data`, `PORT=3000`, `HOST=0.0.0.0` are already set in the image and compose file. `DATA_DIR` must stay `/app/data` so the volume matches.
+6. **Deploy**. Then open the domain, create a party, and check `https://your-domain/healthz` returns `{"ok":true,...}`. 🎉
+
+> **What was verified:** the Compose stack, HTTPS reverse proxy, WebSocket upgrade and a microphone on a secure origin were tested locally (Compose + Tailscale HTTPS) and with automated tests. The Coolify panel itself was not reachable from the build machine, so steps 1–6 above are documented, not executed. If a step differs in your Coolify version, the health check (`/healthz`) and port (`3000`) are the two things to confirm.
 
 **Other hosts:**
 
