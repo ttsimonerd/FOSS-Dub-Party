@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { MicPrefs, Profile, RoomState, Session } from '../types';
+import type { DiscordUser } from '../App';
 import { toast } from '../lib/toast';
 import { cls, copyText, playerById, roomLink } from '../lib/util';
 import { Avatar, EmojiPicker, Modal, Spinner } from '../components/Bits';
@@ -32,10 +33,13 @@ type Props = {
   joinParty: (code: string) => Promise<boolean>;
   leaveParty: () => Promise<void>;
   navigate: (to: string) => void;
+  discord: DiscordUser | null;
+  discordEnabled: boolean;
+  onDiscordLogout: () => void;
 };
 
 export function Room(props: Props) {
-  const { code, room, session, connected, profile, onProfile, mic, onMic, joinParty, leaveParty, navigate } = props;
+  const { code, room, session, connected, profile, onProfile, mic, onMic, joinParty, leaveParty, navigate, discord, discordEnabled, onDiscordLogout } = props;
   const [showMic, setShowMic] = useState(false);
 
   if (!room || room.code !== code || !session || session.code !== code) {
@@ -54,7 +58,19 @@ export function Room(props: Props) {
         </div>
       );
     }
-    return <JoinGate code={code} profile={profile} onProfile={onProfile} joinParty={joinParty} navigate={navigate} connected={connected} />;
+    return (
+      <JoinGate
+        code={code}
+        profile={profile}
+        onProfile={onProfile}
+        joinParty={joinParty}
+        navigate={navigate}
+        connected={connected}
+        discord={discord}
+        discordEnabled={discordEnabled}
+        onDiscordLogout={onDiscordLogout}
+      />
+    );
   }
 
   const me = session.playerId;
@@ -132,7 +148,7 @@ export function Room(props: Props) {
             🎤
           </button>
           <span className="me-chip" title={`${mePlayer.name}${isHost ? ' (host)' : ''}`}>
-            <Avatar emoji={mePlayer.emoji} color={mePlayer.color} size={28} />
+            <Avatar emoji={mePlayer.emoji} color={mePlayer.color} src={mePlayer.avatarUrl} size={28} />
             <span className="me-name">
               {mePlayer.name}
               {isHost ? ' 👑' : ''}
@@ -177,6 +193,9 @@ function JoinGate({
   joinParty,
   navigate,
   connected,
+  discord,
+  discordEnabled,
+  onDiscordLogout,
 }: {
   code: string;
   profile: Profile;
@@ -184,6 +203,9 @@ function JoinGate({
   joinParty: (code: string) => Promise<boolean>;
   navigate: (to: string) => void;
   connected: boolean;
+  discord: DiscordUser | null;
+  discordEnabled: boolean;
+  onDiscordLogout: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const join = async () => {
@@ -205,23 +227,45 @@ function JoinGate({
           Join party <span className="mono hl-yellow">{clean}</span>
         </h2>
         <p className="muted small">Pick how you want to appear, then jump into the lobby. You can be a spectator if the cast is full.</p>
-        <div className="profile-preview">
-          <Avatar emoji={profile.emoji} color={profile.color} size={56} />
-          <div className="field grow">
-            <label htmlFor="gate-name">Stage name</label>
-            <input
-              id="gate-name"
-              value={profile.name}
-              maxLength={16}
-              placeholder="e.g. DJ McScreech"
-              onChange={(e) => onProfile({ ...profile, name: e.target.value.slice(0, 16) })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void join();
-              }}
-            />
+        {discord ? (
+          <div className="discord-user">
+            <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={56} />
+            <div>
+              <strong>{profile.name}</strong>
+              <div className="small muted">
+                Playing with Discord{discord.guildName ? ` · server ${discord.guildName}` : ''} — server name and avatar
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onDiscordLogout}>
+              Log out
+            </button>
           </div>
-        </div>
-        <EmojiPicker value={profile.emoji} color={profile.color} onChange={(emoji) => onProfile({ ...profile, emoji })} onColor={(color) => onProfile({ ...profile, color })} />
+        ) : (
+          <>
+            <div className="profile-preview">
+              <Avatar emoji={profile.emoji} color={profile.color} size={56} />
+              <div className="field grow">
+                <label htmlFor="gate-name">Stage name</label>
+                <input
+                  id="gate-name"
+                  value={profile.name}
+                  maxLength={16}
+                  placeholder="e.g. DJ McScreech"
+                  onChange={(e) => onProfile({ ...profile, name: e.target.value.slice(0, 16) })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void join();
+                  }}
+                />
+              </div>
+            </div>
+            <EmojiPicker value={profile.emoji} color={profile.color} onChange={(emoji) => onProfile({ ...profile, emoji })} onColor={(color) => onProfile({ ...profile, color })} />
+            {discordEnabled && (
+              <a className="btn btn-sm discord-login" href={`/api/auth/discord?next=${encodeURIComponent(`/r/${code}`)}`}>
+                Use your Discord name &amp; avatar
+              </a>
+            )}
+          </>
+        )}
         <div className="btn-row wrap center">
           <button type="button" className="btn btn-big btn-yellow" onClick={() => void join()} disabled={busy || !connected}>
             {busy ? 'Joining…' : '🎉 Join the party'}

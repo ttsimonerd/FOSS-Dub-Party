@@ -4,7 +4,7 @@
 
 Dub Party is a **free, open-source, browser-based party dubbing game** — a Gartic Phone-style room flow for dubbing clips together. Everyone gets a role, records their lines blind (nobody hears anyone else), then the whole room watches the finished dub premiere in sync and votes for **Best Voice**. No download, no account, no paywall.
 
-It is an original, clean-room reimagining of the party dubbing games we love (inspired by *Dub Night Live*), rebuilt as a self-hostable website with extra modes and tools. All built-in clips, scenes and cartoon voices are original — no assets or code from any commercial game.
+It is a self-hostable website with extra modes and tools. Your clips are **real videos**: drop them into the `clips/` folder on your server (or upload them in the Clip Maker), and actors copy a visual **waveform + pitch guide** of each line with their own voice. Optionally, players can log in with **Discord** to use their server nickname and avatar, and a small **/dub bot** can open a room for everyone in a voice channel.
 
 ![Dub Party home page](docs/screenshots/home.png)
 
@@ -21,18 +21,19 @@ It is an original, clean-room reimagining of the party dubbing games we love (in
 ## ✨ Features
 
 - **Gartic Phone-style rooms** — 4-letter party code, invite link, 2–8 players (+ spectators), public lobby, and ⚡ Quick Match.
-- **7 original built-in clips** — procedurally animated canvas scenes with emoji characters and synthesized "cartoon gibberish" guide voices. No copyright worries, no downloads.
-- **Blind recording** — each actor gets a karaoke-style cue bar for every line. The original voice can play softly as a guide. Nobody hears anyone else's takes until the premiere.
+- **Your own video clips from a folder** — drop `.mp4` / `.webm` / `.m4v` files into `clips/`; Dub Party finds them automatically. A small script/timing editor in the Clip Maker writes each clip's characters and timed lines.
+- **Waveform + pitch recording screen** — video on top, the line text, a pink **reference waveform and pitch line** to copy, and your live mic waveform drawn on top in cyan with an input level meter. The original stays **silent** (visual only); a *🎧 Hear original* button plays it once if you need a hint.
+- **Optional Discord login & bot** — log in with Discord to play with your **server nickname and avatar**, or run `/dub` in a voice channel so the bot opens a room and posts the join link with everyone's seats reserved.
 - **Versus duels** — put **two actors on the same character**. The premiere plays *Version A* and *Version B*, and the room votes on each duel.
 - **Green room + Reaction Duel mini-game** — finished actors chat, spam emoji, and play a reflex mini-game while the others record.
 - **Synced premiere** — the dub plays on every screen at the same time, with subtitles, a "now speaking" panel, and keyboard emoji reactions (keys 1–5).
 - **Voting & results** — Best Voice, Versus winners, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, and a **WAV download** of each pass.
 - **Solo run** — voice every character yourself, then watch your own premiere and chase a 100 Dub Score.
-- **Clip Maker** — upload any MP4 / M4V / WebM (up to 2:30), mark characters and lines on a timeline, and publish it to the community library for every party on your server.
+- **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
 - **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, noise processing presets, and mic test.
 - **In Turns mode** — actors record one at a time in story order instead of all at once.
 - **Made for households & phones** — fully responsive, reconnect-and-rejoin with a saved seat, host migration if the host drops.
-- **Zero external services** — one Node process, in-memory rooms, local JSON + file storage. No database, no accounts, no tracking, no cloud keys.
+- **No required external services** — one Node process, in-memory rooms, local JSON + file storage. No database, no tracking. Discord is completely optional.
 
 ### What's new compared to the original inspiration
 
@@ -41,7 +42,7 @@ It is an original, clean-room reimagining of the party dubbing games we love (in
 | Price & license | Free, MIT open source, self-hostable |
 | Platform | Any modern browser — desktop & mobile |
 | Rooms | 4-letter codes, invite links, public parties, Quick Match |
-| Custom content | Clip Maker: upload your own videos and build the script |
+| Custom content | Videos from the `clips/` folder + Clip Maker script/timing editor |
 | Modes | Party, Solo run, In Turns, Versus duels, spectating |
 | Timing game | Dub Score leaderboard + cue masters, WAV export |
 | Extras | Reaction Duel mini-game, emoji reactions, lobby chat |
@@ -95,12 +96,14 @@ docker compose up -d --build
 docker build -t dub-party .
 docker run -d --name dub-party -p 3000:3000 \
   -v dubparty-data:/app/data \
+  -v "$PWD/clips:/app/clips" \
   --restart unless-stopped \
   dub-party
 ```
 
 - Port: `3000` (change the host side in `docker-compose.yml` or with `-p 8080:3000`).
 - Persistent data lives in `/app/data` (uploaded videos + community clip library). The compose file uses a named volume `dubparty-data`, so it works on any Docker host or panel without permission headaches. To use a host folder instead, mount `./data:/app/data` and make sure uid `1000` can write to it (`chown -R 1000:1000 data`).
+- **Your clips folder** is mounted from `./clips` on the host to `/app/clips` in the container. Drop videos into `./clips` and refresh the Clip Maker list — no rebuild needed. Scripts are saved back to `./clips/<name>.json`, so that folder must be writable by uid `1000` (`chown -R 1000:1000 clips`). See [`clips/README.md`](clips/README.md).
 - Health check: `GET /healthz`.
 - Put it behind an HTTPS reverse proxy (Caddy, Traefik, nginx, Cloudflare Tunnel…) for microphone access on real devices. Make sure the proxy forwards WebSocket upgrades for `/socket.io/`.
 
@@ -137,10 +140,49 @@ docker run -d --name dub-party -p 3000:3000 \
 | `PORT` | `3000` | Port the Node server listens on. |
 | `HOST` | `0.0.0.0` | Interface to bind. |
 | `DATA_DIR` | `./data` | Folder for `uploads/` (custom videos) and `clips.json` (community clip library). Created automatically. |
+| `CLIPS_DIR` | `./clips` (`/app/clips` in Docker) | Folder scanned for your own video clips (`*.mp4`, `*.webm`, `*.m4v`) and their `.json` scripts. |
+| `PUBLIC_URL` | request host | Public URL of the server. Used for Discord login redirects and bot join links (for example `https://dub.example.com`). |
+| `SESSION_SECRET` | `DISCORD_CLIENT_SECRET` | Secret that signs the Discord login cookie. Use a long random string. |
+| `DISCORD_CLIENT_ID` | — | Discord application Client ID. Enables Discord login together with the secret. |
+| `DISCORD_CLIENT_SECRET` | — | Discord application Client Secret. Enables Discord login together with the id. |
+| `DISCORD_BOT_TOKEN` | — | Bot token. Starts the small `/dub` bot with the server. |
+| `DISCORD_GUILD_ID` | — | Optional server (guild) id. Registers `/dub` in that server immediately and uses it for server nicknames/avatars. |
+| `DISCORD_BOT_DISABLED` | — | Set to `1` to keep this server process from starting the bot (for example when the bot runs elsewhere) while `/api/discord/room` stays available. |
+| `INTERNAL_URL` | `http://127.0.0.1:$PORT` | Where the bot process reaches the Dub Party server. |
 
-Client dev-only variable: `VITE_SERVER_URL` (default `http://localhost:3000`) — where the Vite dev server proxies `/api`, `/uploads` and `/socket.io`.
+Client dev-only variable: `VITE_SERVER_URL` (default `http://localhost:3000`) — where the Vite dev server proxies `/api`, `/uploads`, `/clips` and `/socket.io`.
 
-No database, API keys or third-party accounts are needed.
+No database, API keys or third-party accounts are needed. Everything Discord-related is optional — leave those variables empty and the app runs exactly as before (emoji avatars and stage names).
+
+---
+
+## 💬 Discord login & /dub bot (optional)
+
+**1. Create the Discord application** at the [Discord Developer Portal](https://discord.com/developers/applications) → *New Application*.
+
+**2. OAuth2 (login)** — open *OAuth2*:
+- Copy the **Client ID** and **Client Secret** → `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`.
+- Add a **Redirect URL**: `${PUBLIC_URL}/api/auth/discord/callback` (for example `https://dub.example.com/api/auth/discord/callback`).
+- Set `PUBLIC_URL` and a random `SESSION_SECRET`.
+
+**3. Bot** — open *Bot* → *Reset Token* → `DISCORD_BOT_TOKEN`. No privileged intents are needed; the bot only uses the `Guilds` and `GuildVoiceStates` intents.
+
+**4. Invite the bot** to your server ( *OAuth2 → URL Generator*: scopes `bot` and `applications.commands` ):
+
+```
+https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=2048&scope=bot%20applications.commands
+```
+
+*(`2048` = Send Messages. Add *Embed Links* / *Read Message History* if you want the bot's link message to stay tidy in old channels.)*
+
+**5. Configure and restart Dub Party** with the variables from `.env.example`. On start the log shows `Discord login: on · Bot: on`.
+
+**Using it:**
+- **Login (optional):** on the home page, in the profile dialog, or on a room's join screen, press *Use your Discord name & avatar*. After the OAuth redirect you are back where you were, and rooms show your **server nickname** (the guild from `DISCORD_GUILD_ID`, or the first server you share where a member profile can be read) and your **server avatar**. Bot seats are claimed automatically when you join with Discord logged in; you can log out at any time from the profile dialog or join screen.
+- **Bot:** join a voice channel and run `/dub`. The bot reads the members of your voice channel, creates a room, reserves a seat for each of them (with their server name and avatar), and posts a link + the 4-letter code in the channel. If you set `DISCORD_GUILD_ID` the slash command is registered in that server right away; otherwise it is registered globally and may take up to an hour to appear.
+- **Not a Discord Activity:** the game itself plays in the normal browser, opened from the link the bot posts. No Activity SDK or embedded app is needed.
+
+> Discord login and the bot need a public HTTPS URL (`PUBLIC_URL`) that Discord can redirect to. If `PUBLIC_URL` is empty the server derives it from the request headers (`X-Forwarded-Proto` / `Host`), which works behind most reverse proxies.
 
 ---
 
@@ -148,7 +190,7 @@ No database, API keys or third-party accounts are needed.
 
 1. **Open a room** — pick a stage name and emoji, then *Host a party* (share the 4-letter code or link), *Join with a code*, *Find a party*, *Quick match*, or *Solo run*.
 2. **Pick a clip & cast roles** — choose from the clip library (or a community clip). Drag players onto characters, or type a name in a role's pick box. Put two actors on one character for a **Versus** duel. Unassigned players spectate, chat and vote.
-3. **Record blind** — every role player gets a tab per line, a karaoke cue bar, and a *Record line* button that automatically opens the mic on cue and stops at the line's end. Retake and ★ star the take that should play at the premiere. When every line has a take, hit **Finish my takes**.
+3. **Record blind** — every role player sees the video, the line text, and a **waveform + pitch guide** for that line: copy the pink reference shape with your voice while your mic draws on top in cyan, next to an input level meter. The original line is **silent** — press *🎧 Hear original* to play it once if you want a hint. *Record line* opens the mic on cue and stops at the line's end. Retake and ★ star the take that should play at the premiere. When every line has a take, hit **Finish my takes**.
 4. **Green room** — while others finish, chat, send emoji bursts, or start a **Reaction Duel**: tap as soon as the button turns green. Tapping early is a false start.
 5. **Premiere** — the whole room watches in sync. One pass, or *Version A* / *Version B* when there are Versus duels. Use keys `1`–`5` for flying emoji reactions.
 6. **Vote** — vote for **Best Voice** (not yourself) and pick a winner in each Versus duel. Voting closes automatically when everyone has voted (or after 90 seconds); the host can close it early.
@@ -156,8 +198,8 @@ No database, API keys or third-party accounts are needed.
 
 ### Tips for good takes
 
-- **Headphones strongly recommended.** With the guide voice on, the original audio plays in your ears while you record — speakers will bleed into the mic.
-- The guide voice is the original clip's audio for uploaded clips, or a synthesized cartoon voice for built-in clips. You can turn it off in the lobby.
+- **Headphones recommended** if you use *🎧 Hear original* for a hint — the hint plays through your speakers otherwise and can bleed into the mic. During recording the original is muted.
+- The pink waveform and the orange pitch line are read from the clip's real audio track. Your live mic in cyan and the meter on the right show what the mic hears; match the loudness shape first, then the pitch contour.
 - If your voice lands late/early in the premiere, adjust **Mic delay** in 🎤 Mic settings (it offsets where takes are placed).
 - **Dub Score measures timing only** — did your voice start on cue and end near the end of the line? Acting, accents and jokes are up to the room's Best Voice vote.
 
@@ -165,14 +207,24 @@ No database, API keys or third-party accounts are needed.
 
 ## ✂️ Clip Maker
 
-Open **Clip Maker** from the home page (`/maker`):
+Open **Clip Maker** from the home page (`/maker`).
 
-1. **Pick a video** — MP4 (H.264), M4V or WebM, up to **120 MB** and **2:30** long. (You can test your own clip immediately, or publish it for everyone.)
-2. **Add details** — title, emoji, optional tagline.
-3. **Add characters** — up to 8, each with a name, emoji, colour and voice pitch.
-4. **Write the lines** — play/scrub the video, hit *Add line at …*, type what the character says, and use *Set line start* / *Set line end* (or the number fields) to time each line. The timeline bar shows every line in its character's colour.
-5. **Publish** — the video uploads to your server (`DATA_DIR/uploads`) and the clip is saved to the community library (`DATA_DIR/clips.json`). It then appears in every lobby's clip library, ready to be dubbed.
-6. **Your library** — clips you created are marked *yours* and can be deleted again from the Clip Maker page (deleting removes the clip and its video file; parties that already picked it keep it until they pick another).
+### Clips from the `clips/` folder (auto-loaded)
+
+1. Drop video files (`.mp4` H.264, `.webm`, `.m4v`) into the `clips/` folder on the server — in Docker that is the mounted `./clips` host folder. No restart is needed: the folder is scanned on every request.
+2. In Clip Maker, the **Clips folder** list shows every video. A video without a script is marked *needs a script*.
+3. Press **Add script** / **Edit script** on a video. The editor loads the video from `/clips/<file>`.
+4. **Add details** — title, emoji, optional tagline.
+5. **Add characters** — up to 8, each with a name, emoji and colour.
+6. **Write the lines** — play/scrub the video, hit *Add line at …*, type what the character says, and use *Set line start* / *Set line end* (or the number fields) to time each line. The timeline bar shows every line in its character's colour.
+7. **Save script to clips folder** — writes `clips/<name>.json` next to the video (title, characters, timed lines). The clip is immediately playable in every party on this server. `clips/README.md` documents the JSON format if you prefer to write it by hand.
+
+### Uploaded community clips
+
+1. **Pick a video** — MP4 (H.264), M4V or WebM, up to **120 MB** and **2:30** long.
+2. Fill in details, characters and lines the same way.
+3. **Publish clip to the library** — the video uploads to your server (`DATA_DIR/uploads`) and the clip is saved to the community library (`DATA_DIR/clips.json`). It then appears in every lobby's clip library, ready to be dubbed.
+4. **Your library** — clips you created are marked *yours* and can be deleted again from the Clip Maker page (deleting removes the clip and its video file; parties that already picked it keep it until they pick another).
 
 Only upload videos you have the right to share. Keep it friendly.
 
@@ -184,21 +236,25 @@ Only upload videos you have the right to share. Keep it friendly.
 ├── server/
 │   ├── index.js        Express 5 + Socket.IO server: API, uploads, takes, static client, SPA fallback
 │   ├── realtime.js     Authoritative room state machine (lobby → recording → premiere → voting → results)
-│   └── clips.js        Clip library: built-in clips + persistent community clips & video uploads
-├── shared/
-│   └── clips.json      7 original built-in clips (characters, lines, timing, themes)
+│   ├── clips.js        Clip library: folder clips (videos + JSON scripts) + community clips & uploads
+│   ├── discord.js      Optional Discord OAuth login, signed session cookie, /api/auth/*
+│   └── bot.js          Optional Discord bot: /dub slash command → room for the voice channel
+├── clips/
+│   ├── README.md       How the clips folder works (video + script JSON format)
+│   └── *.mp4/*.json    Your video clips and their scripts (empty by default)
 ├── src/
-│   ├── pages/          Home, Room (join gate + phase router), Maker (Clip Maker)
-│   ├── components/     Lobby, Recorder, GreenRoom, Premiere, Voting, Results, Stage (canvas/video),
-│   │                   ClipPreview, Chat, ReactionLayer, MicSettings, Bits (modal/avatar/toasts…)
-│   ├── lib/            audio.ts (mic, capture, decode, WAV render), voice.ts (gibberish synth),
-│   │                   draw.ts (procedural canvas scenes), score.ts, socket.ts, actions.ts, util.ts
+│   ├── pages/          Home, Room (join gate + phase router), Maker (Clip Maker / script editor)
+│   ├── components/     Lobby, Recorder, LineGuide (waveform + pitch canvas), GreenRoom, Premiere,
+│   │                   Voting, Results, Stage (video), ClipPreview, Chat, ReactionLayer,
+│   │                   MicSettings, Bits (modal/avatar/toasts…)
+│   ├── lib/            audio.ts (mic, capture, decode, WAV render, audio ctx), guide.ts (line waveform
+│   │                   + pitch analysis), score.ts, socket.ts, actions.ts, util.ts
 │   ├── styles.css      Hand-written design system (no CSS framework)
 │   ├── App.tsx         Routing, socket lifecycle, session rejoin
 │   └── main.tsx        Entry point + fonts
 ├── tests/
 │   ├── party-flow.test.mjs   Full multiplayer round, In Turns, solo (real server + socket.io clients)
-│   ├── clips-api.test.mjs    Health, built-in clips, upload/publish/delete lifecycle, permissions
+│   ├── clips-api.test.mjs    Health, folder clips + library API, Discord bot API, upload/publish/delete lifecycle
 │   ├── helpers.mjs           Test server spawner + socket peer helper
 │   └── e2e.mjs               Optional two-browser Playwright smoke test (system Chrome)
 ├── Dockerfile · docker-compose.yml · .env.example
@@ -209,8 +265,9 @@ Only upload videos you have the right to share. Keep it friendly.
 
 - **Stack:** Node 22, Express 5, Socket.IO 4, React 19, Vite 8, TypeScript 5.9. Plain ESM JavaScript on the server; hand-written CSS; self-hosted fonts (Anton + Inter via `@fontsource`). No native dependencies.
 - **Rooms are server-authoritative and in-memory.** The server owns phases, casting, takes metadata, timers, votes and results, and broadcasts a serialized `room:state` snapshot to everyone in the room. Client clocks are mapped to the server clock (`serverNow`) so the premiere starts at the same moment on every screen.
-- **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately at the server's pass start time. The original audio for uploaded clips plays from the `<video>` element directly.
-- **Built-in clips** are drawn every frame on a 960×540 `<canvas>` by `src/lib/draw.ts` (seven original themed scenes), with speech bubbles, name pills and a synthesized gibberish voice built from oscillators/noise in `src/lib/voice.ts`.
+- **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score, live waveform/pitch/meter). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately at the server's pass start time.
+- **Video clips:** the stage is a plain `<video>` element. Folder clips are served from `/clips/<file>` with range requests; the recording screen decodes the clip's own audio track with `decodeAudioData` (cached per clip) and analyses each line into loudness peaks and a pitch contour (`src/lib/guide.ts`) for the `LineGuide` canvas. The original video stays muted while recording; *Hear original* unmutes it for one playback as a hint.
+- **Discord:** `server/discord.js` handles OAuth2 (`identify guilds guilds.members.read`), resolves the guild nickname/avatar, and stores a signed HttpOnly cookie. Socket.IO verifies that cookie on connect; logged-in players always use the Discord server name/avatar in rooms and claim their reserved seat by Discord id. `server/bot.js` (discord.js) handles `/dub` and calls `POST /api/discord/room` with `x-bot-token`.
 - **Reconnection:** the browser keeps `{code, playerId, token}` in `sessionStorage`. On reconnect it rejoins with the token and keeps its seat, cast and takes. Opening the same seat in a second tab replaces the first tab.
 - **Persistence:** only the community clip library is persisted (`DATA_DIR/clips.json` + `DATA_DIR/uploads/`). Rooms and takes are intentionally ephemeral.
 
@@ -219,10 +276,10 @@ Only upload videos you have the right to share. Keep it friendly.
 ## 🧪 Testing
 
 ```bash
-npm test          # 7 tests: multiplayer round, In Turns, solo, manual cast, host kick, clips API, uploads
+npm test          # 9 tests: multiplayer flow, clips folder + library API, Discord bot API, uploads
 ```
 
-`npm test` spawns real server processes on free ports with temporary data folders and drives them with `socket.io-client`: it plays a complete two-player round (auto-cast, manual Versus cast, take upload/star/delete, Reaction Duel, two premiere passes, voting, tie results, Dub Score with the starred take, next round), an In Turns round (turn gating, retake limits) and a solo run, plus the clip API lifecycle and permission checks.
+`npm test` spawns real server processes on free ports with temporary data folders and a temporary `clips/` folder (two fixture videos), and drives them with `socket.io-client`: it plays a complete two-player round (auto-cast, manual Versus cast, take upload/star/delete, Reaction Duel, two premiere passes, voting, tie results, Dub Score with the starred take, next round), an In Turns round (turn gating, retake limits) and a solo run, plus the clips folder scan/script-save API, the Discord auth config + bot room API (reserved seats, avatar filtering), the community clip lifecycle and permission checks.
 
 Optional browser test (not required for CI, needs a local Chrome/Chromium):
 
@@ -237,7 +294,8 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 
 ## 🔒 Privacy & operational notes
 
-- **No accounts, no analytics, no third-party requests.** Your stage name, emoji, colour and mic preferences live in `localStorage`; your seat token lives in `sessionStorage`.
+- **No accounts, no analytics, no third-party requests** — unless you choose to log in with Discord. Your stage name, emoji, colour and mic preferences live in `localStorage`; your seat token lives in `sessionStorage`.
+- **Optional Discord login:** when enabled and used, Discord receives the OAuth request; this server stores your Discord id, username, display name, guild nickname and avatar URL in a signed HttpOnly cookie. Avatars are loaded from `cdn.discordapp.com` (only URLs on that host are accepted); the server never talks to Discord except for the OAuth token/profile exchange and for the optional bot connection. Log out to delete the cookie from your browser.
 - **Uploaded videos and community clips are public** on your server (served from `/uploads/…`) and can be listed by anyone using the same server. Clip deletion requires the creator token stored in the creator's browser.
 - **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 8 characters and 40 lines per custom clip, 500 custom clips.
 - **Single instance only.** Rooms live in one process's memory, so do not run multiple replicas behind a load balancer without sticky sessions / shared state. One Node process comfortably hosts many parties at once.
@@ -249,13 +307,13 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 
 ## 🤝 Contributing
 
-Ideas, bug reports and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, coding conventions and what to run before opening a PR. Good first areas: more original built-in clips, accessibility polish, extra languages, more mini-games, and hosting guides.
+Ideas, bug reports and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, coding conventions and what to run before opening a PR. Good first areas: accessibility polish, extra languages, more mini-games, Discord bot polish, and hosting guides.
 
 ---
 
 ## 📜 Credits & disclaimer
 
-- Built by the Dub Party contributors. Inspired by the joy of party dubbing games — in particular the Steam game *Dub Night Live* — but **not affiliated with, endorsed by, or containing any assets or code from it**. All built-in clips, scenes, scripts and synthesized voices are original works made for this project.
+- Built by the Dub Party contributors. Inspired by the joy of party dubbing games — in particular the Steam game *Dub Night Live* — but **not affiliated with, endorsed by, or containing any assets or code from it**. Clips are supplied by you via the clips folder or Clip Maker; any sample scripts in this repository are original works made for this project.
 - Fonts: [Anton](https://fonts.google.com/specimen/Anton) and [Inter](https://fonts.google.com/specimen/Inter) (SIL Open Font License), bundled via `@fontsource`.
 - Runtime libraries: Express, Socket.IO, React, Vite (all MIT).
 

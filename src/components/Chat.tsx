@@ -3,6 +3,7 @@ import type { RoomState } from '../types';
 import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
 import { cls } from '../lib/util';
+import { Avatar } from './Bits';
 
 export function Chat({ room, compact }: { room: RoomState; compact?: boolean }) {
   const [text, setText] = useState('');
@@ -34,7 +35,7 @@ export function Chat({ room, compact }: { room: RoomState; compact?: boolean }) 
         {room.chat.length === 0 && <div className="muted small chat-empty">No messages yet. Break the ice! 🧊</div>}
         {room.chat.map((m) => (
           <div className="chat-msg" key={m.id}>
-            <span className="chat-emoji">{m.emoji}</span>
+            <Avatar emoji={m.emoji} color={m.color} src={m.avatarUrl} size={22} className="chat-emoji" />
             <span className="chat-body">
               <b style={{ color: m.color }}>{m.name}</b>{' '}
               <span className="chat-text">{m.text}</span>

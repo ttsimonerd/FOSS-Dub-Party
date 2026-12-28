@@ -9,7 +9,6 @@ RUN npm ci
 
 COPY tsconfig.json vite.config.ts index.html ./
 COPY public ./public
-COPY shared ./shared
 COPY src ./src
 RUN npm run build
 
@@ -20,21 +19,22 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \
     HOST=0.0.0.0 \
-    DATA_DIR=/app/data
+    DATA_DIR=/app/data \
+    CLIPS_DIR=/app/clips
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY server ./server
-COPY shared ./shared
+COPY clips ./clips
 COPY --from=build /app/dist ./dist
 
-# Writable folder for uploaded videos, community clips and the clip library.
-RUN mkdir -p /app/data && chown -R node:node /app
+# Writable folders for uploaded videos, community clips and the clips folder.
+RUN mkdir -p /app/data /app/clips && chown -R node:node /app
 USER node
 
 EXPOSE 3000
-VOLUME ["/app/data"]
+VOLUME ["/app/data", "/app/clips"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/healthz').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"

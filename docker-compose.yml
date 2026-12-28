@@ -10,12 +10,22 @@ services:
       PORT: 3000
       HOST: 0.0.0.0
       DATA_DIR: /app/data
+      CLIPS_DIR: /app/clips
+      # Optional: Discord login + bot (see .env.example and README)
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
     volumes:
       # Named volume: works out of the box on Docker, Compose, Coolify and other panels.
       # To keep data in a host folder instead, replace this with:
       #   - ./data:/app/data
       # and make sure the folder is writable by uid 1000 (chown -R 1000:1000 data).
       - dubparty-data:/app/data
+      # Your clips folder: drop MP4 / WebM / M4V videos into ./clips on the host.
+      - ./clips:/app/clips
     healthcheck:
       test:
         [

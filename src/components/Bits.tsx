@@ -5,6 +5,7 @@ import { onToast, type ToastItem } from '../lib/toast';
 export function Avatar({
   emoji,
   color,
+  src,
   size = 40,
   dim,
   ring,
@@ -12,6 +13,7 @@ export function Avatar({
 }: {
   emoji: string;
   color: string;
+  src?: string | null;
   size?: number;
   dim?: boolean;
   ring?: boolean;
@@ -19,11 +21,11 @@ export function Avatar({
 }) {
   return (
     <span
-      className={cls('avatar', dim && 'is-dim', ring && 'is-ring', className)}
+      className={cls('avatar', src && 'has-image', dim && 'is-dim', ring && 'is-ring', className)}
       style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.52) }}
       aria-hidden="true"
     >
-      {emoji}
+      {src ? <img className="avatar-img" src={src} alt="" referrerPolicy="no-referrer" draggable={false} /> : emoji}
     </span>
   );
 }

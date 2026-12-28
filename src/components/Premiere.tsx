@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomState } from '../types';
 import { act } from '../lib/actions';
-import { preparePass, schedulePrepared, type PreparedTake } from '../lib/audio';
-import { getAudioCtx, stopNodes, unlockAudio } from '../lib/voice';
+import { getAudioCtx, preparePass, schedulePrepared, stopNodes, unlockAudio, type PreparedTake } from '../lib/audio';
 import { Avatar } from './Bits';
 import { Stage } from './Stage';
 import { ReactionBar, useReactionKeys } from './ReactionLayer';
@@ -71,7 +70,7 @@ export function Premiere({ room, me, isHost }: Props) {
           const startAt = ctx.currentTime + 0.06;
           sourcesRef.current = schedulePrepared(ctx, prepared, startAt, { autoLevel: room.settings.autoLevel });
           const v = videoRef.current;
-          if (v && !clip.builtin) {
+          if (v) {
             v.muted = true;
             try {
               v.currentTime = 0;
@@ -121,7 +120,6 @@ export function Premiere({ room, me, isHost }: Props) {
   const activePlayerId = activeLine ? mapping[activeLine.characterId] : null;
   const activePlayer = activePlayerId ? playerById(room, activePlayerId) : null;
   const activeTake = activeLine && activePlayerId ? chosenTake(room.takes, activePlayerId, activeIndex) : null;
-  const activeIds = activeLine ? [activeLine.characterId] : [];
 
   const passCastRows = clip.characters.map((c) => {
     const ids = room.cast[c.id] || [];
@@ -165,7 +163,7 @@ export function Premiere({ room, me, isHost }: Props) {
       </div>
 
       <div className="premiere-stage card">
-        <Stage clip={clip} time={Math.min(clip.duration, time)} activeIds={activeIds} videoRef={videoRef} syncVideo={false} />
+        <Stage clip={clip} time={Math.min(clip.duration, time)} videoRef={videoRef} syncVideo={false} />
         {phase !== 'playing' && (
           <div className={cls('premiere-overlay', `overlay-${phase}`)}>
             {phase === 'preparing' && (
@@ -260,7 +258,7 @@ export function Premiere({ room, me, isHost }: Props) {
                 <span className="cast-strip-arrow">→</span>
                 {player ? (
                   <span className="cast-strip-player">
-                    <Avatar emoji={player.emoji} color={player.color} size={22} />
+                    <Avatar emoji={player.emoji} color={player.color} src={player.avatarUrl} size={22} />
                     {player.name}
                     {side && <span className={cls('side-tag', side === 'A' ? 'side-a' : 'side-b')}>{versus ? `Version ${side}` : side}</span>}
                   </span>

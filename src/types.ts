@@ -3,7 +3,6 @@ export type Character = {
   name: string;
   emoji: string;
   color: string;
-  pitch: number;
 };
 
 export type Line = {
@@ -32,6 +31,7 @@ export type Player = {
   name: string;
   emoji: string;
   color: string;
+  avatarUrl?: string | null;
   connected: boolean;
   done: boolean;
   joinedAt: number;
@@ -41,7 +41,6 @@ export type Player = {
 
 export type Settings = {
   inTurns: boolean;
-  guideVoice: boolean;
   autoLevel: boolean;
   noPreview: boolean;
   retakes: number; // -1 = unlimited
@@ -125,6 +124,7 @@ export type ChatMessage = {
   name: string;
   emoji: string;
   color: string;
+  avatarUrl?: string | null;
   text: string;
   ts: number;
 };
@@ -158,6 +158,7 @@ export type Profile = {
   name: string;
   emoji: string;
   color: string;
+  avatarUrl?: string;
 };
 
 export type MicPrefs = {

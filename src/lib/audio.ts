@@ -1,7 +1,31 @@
 import type { MicPrefs, RoomState } from '../types';
 import { buildSchedule, clamp, type ScheduledLine } from './util';
 import { scoreLine } from './score';
-import { getAudioCtx } from './voice';
+
+// ------------------------------------------------------------------ audio context
+
+let audioCtx: AudioContext | null = null;
+
+export function getAudioCtx(): AudioContext {
+  if (!audioCtx) audioCtx = new AudioContext();
+  return audioCtx;
+}
+
+export function unlockAudio() {
+  const ctx = getAudioCtx();
+  if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+}
+
+export function stopNodes(nodes: AudioScheduledSourceNode[]) {
+  for (const n of nodes) {
+    try {
+      n.stop();
+    } catch {
+      /* already stopped */
+    }
+  }
+  nodes.length = 0;
+}
 
 // ------------------------------------------------------------------ mic
 
@@ -62,7 +86,7 @@ export async function acquireMic(prefs: MicPrefs): Promise<MicSession> {
 
   const source = ctx.createMediaStreamSource(rawStream);
   const analyser = ctx.createAnalyser();
-  analyser.fftSize = 1024;
+  analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0.35;
   source.connect(analyser);
   // Keep the analyser graph pulled by the audio clock without making sound.
@@ -117,7 +141,7 @@ export async function acquireMic(prefs: MicPrefs): Promise<MicSession> {
   };
 }
 
-const rmsBuf = new Float32Array(1024);
+const rmsBuf = new Float32Array(2048);
 
 export function readRms(analyser: AnalyserNode): number {
   analyser.getFloatTimeDomainData(rmsBuf);

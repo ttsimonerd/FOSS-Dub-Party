@@ -269,7 +269,7 @@ export function Lobby({ room, me, isHost }: Props) {
                           }}
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <Avatar emoji={p.emoji} color={p.color} size={26} dim={!p.connected} />
+                          <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={26} dim={!p.connected} />
                           <span className="cast-chip-name">
                             {p.name}
                             {pid === me ? ' (you)' : ''}
@@ -325,7 +325,7 @@ export function Lobby({ room, me, isHost }: Props) {
                   }}
                   title={isHost ? 'Tap to pick, then tap a role — or drag me' : undefined}
                 >
-                  <Avatar emoji={p.emoji} color={p.color} size={28} dim={!p.connected} />
+                  <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={28} dim={!p.connected} />
                   <span>{p.name}</span>
                   {p.id === me && <span className="you-tag">you</span>}
                 </div>
@@ -357,13 +357,6 @@ export function Lobby({ room, me, isHost }: Props) {
                 disabled={!isHost}
               />
             )}
-            <Toggle
-              label="Guide voice"
-              hint="The original voice plays softly under your take while you record. Headphones recommended!"
-              checked={room.settings.guideVoice}
-              onChange={(v) => setSetting('guideVoice', v)}
-              disabled={!isHost}
-            />
             <Toggle
               label="Auto-level"
               hint="Quiet takes are lifted toward the scene's loudness at the premiere."
@@ -457,7 +450,7 @@ export function Lobby({ room, me, isHost }: Props) {
           <div className="player-list">
             {room.players.map((p) => (
               <div key={p.id} className={cls('player-row', !p.connected && 'is-offline')}>
-                <Avatar emoji={p.emoji} color={p.color} size={34} />
+                <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={34} />
                 <span className="player-row-name">
                   {p.name}
                   {p.id === me && <span className="you-tag">you</span>}

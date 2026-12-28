@@ -28,7 +28,6 @@ const REACTION_EMOJIS = ['😂', '😱', '🔥', '👏', '💀', '🎉', '❤️
 
 const DEFAULT_SETTINGS = {
   inTurns: false,
-  guideVoice: true,
   autoLevel: true,
   noPreview: false,
   retakes: 2,
@@ -56,6 +55,16 @@ function cleanEmoji(raw, fallback = '🙂') {
 
 function cleanColor(raw) {
   return /^#[0-9a-f]{6}$/i.test(String(raw || '')) ? String(raw) : '#ff6fb5';
+}
+
+function cleanAvatarUrl(raw) {
+  const s = String(raw || '');
+  return s.startsWith('https://cdn.discordapp.com/') && s.length <= 300 ? s : null;
+}
+
+function cleanDiscordId(raw) {
+  const s = String(raw || '');
+  return /^\d{5,25}$/.test(s) ? s : null;
 }
 
 function cleanChat(raw) {
@@ -92,7 +101,28 @@ export function registerRealtime({ io, clipStore, takes }) {
   }
 
   function defaultClip() {
-    return clipStore.builtin[0];
+    const { builtin, custom } = clipStore.list();
+    return builtin[0] || custom[0] || null;
+  }
+
+  /** Name, avatar and Discord id for a new player. A logged-in Discord user always uses their server profile. */
+  function identity(socket, payload) {
+    const du = socket?.data?.discordUser;
+    return {
+      name: cleanName(du ? du.displayName : payload?.name),
+      emoji: cleanEmoji(payload?.emoji),
+      color: cleanColor(payload?.color),
+      avatarUrl: du ? cleanAvatarUrl(du.avatarUrl) : null,
+      discordId: du ? cleanDiscordId(du.id) : null,
+    };
+  }
+
+  /** If the host is not connected (for example a reserved Discord seat), move host to the first connected player. */
+  function ensureConnectedHost(room) {
+    const host = room.players.get(room.hostId);
+    if (host?.connected) return;
+    const next = [...room.players.values()].filter((p) => p.connected).sort((a, b) => a.joinedAt - b.joinedAt)[0];
+    if (next) room.hostId = next.id;
   }
 
   function clearGameTimers(room) {
@@ -301,6 +331,7 @@ export function registerRealtime({ io, clipStore, takes }) {
           name: p.name,
           emoji: p.emoji,
           color: p.color,
+          avatarUrl: p.avatarUrl || null,
           connected: p.connected,
           done: !!p.done,
           joinedAt: p.joinedAt,
@@ -349,12 +380,7 @@ export function registerRealtime({ io, clipStore, takes }) {
   }
 
   function publicClip(clip) {
-    if (!clip) return null;
-    if (clip.builtin) {
-      const { builtin: _b, ...rest } = clip;
-      return { ...rest, builtin: true };
-    }
-    return clipStore.publicCustomClip(clip);
+    return clipStore.publicClip(clip);
   }
 
   function getCtx(socket) {
@@ -380,25 +406,28 @@ export function registerRealtime({ io, clipStore, takes }) {
 
   // ------------------------------------------------------------ room factory
 
-  function createRoom(socket, { name, emoji, color, isPublic = true, solo = false, clipId = null }) {
+  function createRoom(socket, payload) {
+    const { isPublic = true, solo = false, clipId = null } = payload;
     if (rooms.size >= MAX_ROOMS) return { error: 'The server is hosting too many parties right now. Try again in a moment.' };
+    let clip = defaultClip();
+    if (clipId) {
+      const { builtin } = clipStore.list();
+      const found = builtin.find((c) => c.id === clipId) || clipStore.findCustom(String(clipId));
+      if (found) clip = found;
+    }
+    if (!clip) {
+      return { error: 'No clips are available yet. Add a video to the clips folder or upload one in Clip Maker.' };
+    }
     const code = makeCode();
     const token = newId(16);
     const player = {
       id: newId(8),
       token,
-      name: cleanName(name),
-      emoji: cleanEmoji(emoji),
-      color: cleanColor(color),
+      ...identity(socket, payload),
       joinedAt: Date.now(),
       connected: true,
       done: false,
     };
-    let clip = defaultClip();
-    if (clipId) {
-      const found = clipStore.builtin.find((c) => c.id === clipId);
-      if (found) clip = found;
-    }
     const room = {
       code,
       createdAt: Date.now(),
@@ -437,7 +466,32 @@ export function registerRealtime({ io, clipStore, takes }) {
     return { room, player, token, code };
   }
 
-  function joinRoom(socket, { code, name, emoji, color, token }) {
+  /** Bind a player to a socket, dropping any earlier socket on the same seat. */
+  function takeSeat(socket, room, p, du) {
+    for (const [sid, meta] of socketMeta) {
+      if (meta.code === room.code && meta.playerId === p.id && sid !== socket.id) {
+        const old = io.sockets.sockets.get(sid);
+        if (old) {
+          old.leave(room.code);
+          socketMeta.delete(sid);
+          old.emit('room:replaced');
+        }
+      }
+    }
+    if (du) {
+      p.name = cleanName(du.displayName);
+      p.avatarUrl = cleanAvatarUrl(du.avatarUrl);
+      p.discordId = cleanDiscordId(du.id);
+    }
+    p.connected = true;
+    p.disconnectedAt = 0;
+    bind(socket, room, p);
+    ensureConnectedHost(room);
+  }
+
+  function joinRoom(socket, payload) {
+    const { code, token } = payload;
+    const du = socket?.data?.discordUser;
     const cleanCode = String(code || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
     const room = rooms.get(cleanCode);
     if (!room) return { error: 'No party found with that code. Check the code and try again.' };
@@ -446,20 +500,18 @@ export function registerRealtime({ io, clipStore, takes }) {
     if (token) {
       for (const p of room.players.values()) {
         if (p.token === token && p.id) {
-          // Drop any prior socket still bound to this player.
-          for (const [sid, meta] of socketMeta) {
-            if (meta.code === room.code && meta.playerId === p.id && sid !== socket.id) {
-              const old = io.sockets.sockets.get(sid);
-              if (old) {
-                old.leave(room.code);
-                socketMeta.delete(sid);
-                old.emit('room:replaced');
-              }
-            }
-          }
-          p.connected = true;
-          p.disconnectedAt = 0;
-          bind(socket, room, p);
+          takeSeat(socket, room, p, du);
+          return { room, player: p, token: p.token, code: room.code, rejoined: true };
+        }
+      }
+    }
+
+    // A Discord user claims their reserved seat (from the /dub bot or an earlier login).
+    const duId = du ? cleanDiscordId(du.id) : null;
+    if (duId) {
+      for (const p of room.players.values()) {
+        if (p.discordId === duId) {
+          takeSeat(socket, room, p, du);
           return { room, player: p, token: p.token, code: room.code, rejoined: true };
         }
       }
@@ -473,9 +525,7 @@ export function registerRealtime({ io, clipStore, takes }) {
     const player = {
       id: newId(8),
       token: newId(16),
-      name: cleanName(name),
-      emoji: cleanEmoji(emoji),
-      color: cleanColor(color),
+      ...identity(socket, payload),
       joinedAt: Date.now(),
       connected: true,
       done: false,
@@ -487,6 +537,88 @@ export function registerRealtime({ io, clipStore, takes }) {
     bind(socket, room, player);
     console.log(`[room ${room.code}] ${player.name} joined during ${room.phase}`);
     return { room, player, token: player.token, code: room.code };
+  }
+
+  /** Room created by the Discord bot: seats are reserved for voice-channel members with their server names and avatars. */
+  function createDiscordRoom(input = {}) {
+    if (rooms.size >= MAX_ROOMS) return { error: 'The server is hosting too many parties right now. Try again in a moment.' };
+    const rawMembers = Array.isArray(input.members) ? input.members : [];
+    const members = [];
+    const seen = new Set();
+    for (const raw of rawMembers) {
+      const discordId = cleanDiscordId(raw?.discordId);
+      if (!discordId || seen.has(discordId)) continue;
+      seen.add(discordId);
+      members.push({
+        discordId,
+        name: cleanName(raw?.name),
+        avatarUrl: cleanAvatarUrl(raw?.avatarUrl),
+      });
+      if (members.length >= MAX_PLAYERS) break;
+    }
+    if (!members.length) return { error: 'No Discord members to seat.' };
+    let clip = defaultClip();
+    if (input.clipId) {
+      const { builtin } = clipStore.list();
+      clip = builtin.find((c) => c.id === input.clipId) || clipStore.findCustom(String(input.clipId)) || clip;
+    }
+    if (!clip) return { error: 'No clips are available yet. Add a video to the clips folder or upload one in Clip Maker.' };
+
+    const code = makeCode();
+    const now = Date.now();
+    const players = new Map();
+    let hostId = null;
+    members.forEach((m, i) => {
+      const id = newId(8);
+      if (i === 0) hostId = id;
+      players.set(id, {
+        id,
+        token: newId(16),
+        name: m.name,
+        emoji: '🙂',
+        color: '#ff6fb5',
+        avatarUrl: m.avatarUrl,
+        discordId: m.discordId,
+        joinedAt: now + i,
+        connected: false,
+        done: false,
+      });
+    });
+    const room = {
+      code,
+      createdAt: now,
+      lastActivity: now,
+      hostId,
+      isPublic: false,
+      isSolo: false,
+      phase: 'lobby',
+      settings: { ...DEFAULT_SETTINGS, isPublic: false },
+      players,
+      cast: {},
+      castManual: false,
+      clip,
+      takes: new Map(),
+      takeBytes: 0,
+      lastRoles: null,
+      chat: [],
+      votes: new Map(),
+      vsVotes: {},
+      results: null,
+      premiere: null,
+      mini: { round: 0, state: 'idle', goAt: null, taps: {}, startedBy: null },
+      turnQueue: [],
+      turnPlayerId: null,
+      gameTimers: new Set(),
+      miniTimers: new Set(),
+      maintTimers: new Set(),
+      votingFinishing: false,
+      votingStartedAt: 0,
+      votingEndsAt: 0,
+    };
+    rooms.set(code, room);
+    scheduleEmptyRoomCleanup(room);
+    console.log(`[room ${code}] created by Discord bot for ${members.length} voice member(s)${input.guildName ? ` in ${input.guildName}` : ''}`);
+    return { room, code };
   }
 
   // ------------------------------------------------------------- game phases
@@ -748,7 +880,6 @@ export function registerRealtime({ io, clipStore, takes }) {
     if (!raw || typeof raw !== 'object') return { error: 'Invalid settings.' };
     const s = room.settings;
     if (typeof raw.inTurns === 'boolean') s.inTurns = raw.inTurns;
-    if (typeof raw.guideVoice === 'boolean') s.guideVoice = raw.guideVoice;
     if (typeof raw.autoLevel === 'boolean') s.autoLevel = raw.autoLevel;
     if (typeof raw.noPreview === 'boolean') s.noPreview = raw.noPreview;
     if (raw.retakes !== undefined) s.retakes = clampInt(raw.retakes, -1, 10, s.retakes);
@@ -1220,6 +1351,7 @@ export function registerRealtime({ io, clipStore, takes }) {
         name: player.name,
         emoji: player.emoji,
         color: player.color,
+        avatarUrl: player.avatarUrl || null,
         text,
         ts: now,
       });
@@ -1405,5 +1537,5 @@ export function registerRealtime({ io, clipStore, takes }) {
   }, 10 * 60_000);
   sweeper.unref?.();
 
-  return { rooms, publicRooms };
+  return { rooms, publicRooms, createDiscordRoom };
 }

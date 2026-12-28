@@ -79,7 +79,7 @@ export function Voting({ room, me, isHost }: Props) {
             <div className="voter-dots">
               {eligible.map((p) => (
                 <span key={p.id} className={cls('voter-dot', voting.votedBest.includes(p.id) && 'is-voted')} title={`${p.name}${voting.votedBest.includes(p.id) ? ' voted' : ' has not voted'}`}>
-                  <Avatar emoji={p.emoji} color={p.color} size={26} />
+                  <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={26} />
                 </span>
               ))}
             </div>
@@ -133,7 +133,7 @@ export function Voting({ room, me, isHost }: Props) {
                           disabled={busy}
                         >
                           <span className="vs-side">{i === 0 ? 'A' : 'B'}</span>
-                          <Avatar emoji={p.emoji} color={p.color} size={46} dim={!p.connected} />
+                          <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={46} dim={!p.connected} />
                           <span className="vs-name">
                             {p.name}
                             {pid === me ? ' (you)' : ''}
@@ -173,7 +173,7 @@ export function Voting({ room, me, isHost }: Props) {
                 disabled={busy || blocked}
                 aria-pressed={picked}
               >
-                <Avatar emoji={p.emoji} color={p.color} size={62} dim={!p.connected} ring={picked} />
+                <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={62} dim={!p.connected} ring={picked} />
                 <span className="vote-name">
                   {p.name}
                   {isMe ? ' (you)' : ''}

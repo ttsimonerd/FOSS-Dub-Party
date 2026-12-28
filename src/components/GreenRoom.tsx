@@ -154,7 +154,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                 return (
                   <div key={pid} className={cls('turn-step', isNow && 'is-now', p.done && 'is-done')}>
                     <span className="turn-num">{p.done ? '✓' : isNow ? '🎙' : i + 1}</span>
-                    <Avatar emoji={p.emoji} color={p.color} size={28} dim={!p.connected} />
+                    <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={28} dim={!p.connected} />
                     <span>{p.name}</span>
                   </div>
                 );
@@ -171,7 +171,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
               const recordingNow = !done && p.connected && (room.settings.inTurns ? room.turnPlayerId === p.id : true);
               return (
                 <div key={p.id} className={cls('actor-row', done && 'is-done', recordingNow && 'is-recording')}>
-                  <Avatar emoji={p.emoji} color={p.color} size={36} dim={!p.connected} />
+                  <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={36} dim={!p.connected} />
                   <div className="actor-info">
                     <strong>
                       {p.name}
@@ -247,7 +247,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                   return (
                     <li key={pid} className={cls('duel-rank', i === 0 && 'is-winner')}>
                       <span className="duel-place">{i === 0 ? '🏆' : `#${i + 1}`}</span>
-                      <Avatar emoji={p.emoji} color={p.color} size={26} />
+                      <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={26} />
                       <span className="duel-name">
                         {p.name}
                         {pid === me ? ' (you)' : ''}

@@ -6,7 +6,22 @@ import { EmojiPicker } from '../components/Bits';
 
 type Props = { navigate: (to: string) => void; profile: { name: string } };
 
-type DraftChar = { key: string; name: string; emoji: string; color: string; pitch: number };
+type DraftChar = { key: string; name: string; emoji: string; color: string };
+type FolderVideo = {
+  filename: string;
+  name: string;
+  videoUrl: string;
+  title: string;
+  hasScript: boolean;
+  script: {
+    title: string;
+    emoji: string;
+    tagline: string;
+    duration: number;
+    characters: Array<{ id: string; name: string; emoji: string; color: string }>;
+    lines: Array<{ characterId: string; text: string; start: number; end: number }>;
+  } | null;
+};
 type DraftLine = { key: string; charKey: string; text: string; start: number; end: number };
 
 const COLORS = ['#ffd23f', '#ff6fb5', '#35d4f0', '#4ade80', '#c084fc', '#fb923c', '#f87171', '#60a5fa'];
@@ -55,13 +70,16 @@ function readVideoMeta(url: string): Promise<{ duration: number }> {
 }
 
 export function Maker({ navigate, profile }: Props) {
-  const [video, setVideo] = useState<{ file: File; url: string; ext: string; duration: number } | null>(null);
+  const [video, setVideo] = useState<{ file: File | null; url: string; ext: string; duration: number; filename?: string } | null>(null);
+  const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
+  const [folderDir, setFolderDir] = useState('');
+  const [editingName, setEditingName] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [emoji, setEmoji] = useState('🎬');
   const [tagline, setTagline] = useState('');
   const [chars, setChars] = useState<DraftChar[]>([
-    { key: nextKey(), name: 'Character 1', emoji: '🙂', color: COLORS[0], pitch: 1 },
-    { key: nextKey(), name: 'Character 2', emoji: '😎', color: COLORS[2], pitch: 0.9 },
+    { key: nextKey(), name: 'Character 1', emoji: '🙂', color: COLORS[0] },
+    { key: nextKey(), name: 'Character 2', emoji: '😎', color: COLORS[2] },
   ]);
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -85,9 +103,21 @@ export function Maker({ navigate, profile }: Props) {
     }
   }, [token]);
 
+  const loadFolder = useCallback(async () => {
+    try {
+      const res = await fetch('/api/library');
+      const data = await res.json();
+      setFolderVideos(Array.isArray(data.videos) ? (data.videos as FolderVideo[]) : []);
+      setFolderDir(typeof data.folder === 'string' ? data.folder : '');
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   useEffect(() => {
     void loadCustom();
-  }, [loadCustom]);
+    void loadFolder();
+  }, [loadCustom, loadFolder]);
 
   useEffect(() => {
     return () => {
@@ -130,6 +160,7 @@ export function Maker({ navigate, profile }: Props) {
         return;
       }
       setVideo({ file, url, ext: extMatch[1].toLowerCase(), duration: Math.min(MAX_DURATION, meta.duration) });
+      setEditingName(null);
       if (!title) setTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
       if (!lines.length) {
         const first = chars[0]?.key || '';
@@ -141,6 +172,65 @@ export function Maker({ navigate, profile }: Props) {
       URL.revokeObjectURL(url);
       toast(err instanceof Error ? err.message : 'Could not load that video.', 'err');
     }
+  };
+
+  /** Load a video from the clips/ folder into the editor (with its script if one exists). */
+  const editFolderVideo = async (file: FolderVideo) => {
+    if (saving) return;
+    let duration = file.script?.duration || 0;
+    if (!duration) {
+      try {
+        duration = Math.min(MAX_DURATION, (await readVideoMeta(file.videoUrl)).duration);
+      } catch {
+        toast('Could not read that video. Is it still in the clips folder?', 'err');
+        return;
+      }
+    }
+    setVideo({ file: null, url: file.videoUrl, ext: file.filename.split('.').pop()?.toLowerCase() || 'mp4', duration, filename: file.filename });
+    setEditingName(file.title);
+    setSavedClip(null);
+    const script = file.script;
+    if (script) {
+      setTitle(script.title);
+      setEmoji(script.emoji || '🎬');
+      setTagline(script.tagline || '');
+      const nextChars: DraftChar[] = script.characters.map((c) => ({
+        key: c.id,
+        name: c.name,
+        emoji: c.emoji,
+        color: c.color,
+      }));
+      setChars(nextChars);
+      setLines(
+        script.lines.map((l) => ({
+          key: nextKey(),
+          charKey: nextChars.some((c) => c.key === l.characterId) ? l.characterId : nextChars[0]?.key || '',
+          text: l.text,
+          start: l.start,
+          end: l.end,
+        })),
+      );
+    } else {
+      setTitle(file.name.slice(0, 60));
+      setEmoji('🎬');
+      setTagline('');
+      setChars([
+        { key: 'c1', name: 'Character 1', emoji: '🙂', color: COLORS[0] },
+        { key: 'c2', name: 'Character 2', emoji: '😎', color: COLORS[2] },
+      ]);
+      setLines([{ key: nextKey(), charKey: 'c1', text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+    }
+    setActiveKey(null);
+    toast(`Editing “${file.title}”. Mark its lines and save the script.`, 'info');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const changeVideo = () => {
+    if (video && !video.file) {
+      // Switching from a folder clip to a fresh upload: clear the current draft script.
+      resetAll();
+    }
+    fileRef.current?.click();
   };
 
   const togglePlay = () => {
@@ -220,7 +310,6 @@ export function Maker({ navigate, profile }: Props) {
         name: `Character ${prev.length + 1}`,
         emoji: ['🐸', '👽', '🤖', '🧙', '🐰', '🦊', '👻'][prev.length % 7],
         color: COLORS[prev.length % COLORS.length],
-        pitch: 1,
       },
     ]);
   };
@@ -260,41 +349,62 @@ export function Maker({ navigate, profile }: Props) {
     if (!video || saving) return;
     setSaving(true);
     try {
-      toast('Uploading your video…', 'info');
-      const up = await fetch(`/api/uploads?ext=${encodeURIComponent(video.ext)}`, {
-        method: 'POST',
-        headers: { 'content-type': video.file.type || 'application/octet-stream' },
-        body: video.file,
-      });
-      const upData = await up.json();
-      if (!up.ok) throw new Error(upData?.error || 'Upload failed.');
       const charIdByKey = new Map(chars.map((c, i) => [c.key, `c${i + 1}`]));
-      const payload = {
-        title: title.trim(),
-        emoji,
-        tagline: tagline.trim(),
-        videoUrl: upData.url,
-        duration: video.duration,
-        characters: chars.map((c) => ({ name: c.name.trim(), emoji: c.emoji, color: c.color, pitch: c.pitch })),
-        lines: [...lines]
-          .sort((a, b) => a.start - b.start)
-          .map((l) => ({
-            characterId: charIdByKey.get(l.charKey) || 'c1',
-            text: l.text.trim(),
-            start: l.start,
-            end: l.end,
-          })),
-      };
-      const res = await fetch('/api/clips', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-owner-token': token },
-        body: JSON.stringify(payload),
-      });
+      const linesPayload = [...lines]
+        .sort((a, b) => a.start - b.start)
+        .map((l) => ({
+          characterId: charIdByKey.get(l.charKey) || 'c1',
+          text: l.text.trim(),
+          start: l.start,
+          end: l.end,
+        }));
+      let res: Response;
+      if (video.filename) {
+        // Folder clip: save only the script next to the video (clips/<name>.json).
+        const payload = {
+          title: title.trim(),
+          emoji,
+          tagline: tagline.trim(),
+          duration: video.duration,
+          characters: chars.map((c) => ({ id: c.key, name: c.name.trim(), emoji: c.emoji, color: c.color })),
+          lines: linesPayload,
+        };
+        res = await fetch(`/api/library/${encodeURIComponent(video.filename)}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        if (!video.file) throw new Error('Choose a video file first.');
+        toast('Uploading your video…', 'info');
+        const up = await fetch(`/api/uploads?ext=${encodeURIComponent(video.ext)}`, {
+          method: 'POST',
+          headers: { 'content-type': video.file.type || 'application/octet-stream' },
+          body: video.file,
+        });
+        const upData = await up.json();
+        if (!up.ok) throw new Error(upData?.error || 'Upload failed.');
+        const payload = {
+          title: title.trim(),
+          emoji,
+          tagline: tagline.trim(),
+          videoUrl: upData.url,
+          duration: video.duration,
+          characters: chars.map((c) => ({ name: c.name.trim(), emoji: c.emoji, color: c.color })),
+          lines: linesPayload,
+        };
+        res = await fetch('/api/clips', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-owner-token': token },
+          body: JSON.stringify(payload),
+        });
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Could not save the clip.');
       setSavedClip(data.clip);
-      toast('Clip published to the library! 🎬', 'ok');
+      toast(video.filename ? 'Script saved for the clips folder! 🎬' : 'Clip published to the library! 🎬', 'ok');
       void loadCustom();
+      void loadFolder();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Something went wrong while saving.', 'err');
@@ -306,6 +416,7 @@ export function Maker({ navigate, profile }: Props) {
   const resetAll = () => {
     if (video?.url) URL.revokeObjectURL(video.url);
     setVideo(null);
+    setEditingName(null);
     setTitle('');
     setEmoji('🎬');
     setTagline('');
@@ -313,8 +424,8 @@ export function Maker({ navigate, profile }: Props) {
     setActiveKey(null);
     setSavedClip(null);
     setChars([
-      { key: nextKey(), name: 'Character 1', emoji: '🙂', color: COLORS[0], pitch: 1 },
-      { key: nextKey(), name: 'Character 2', emoji: '😎', color: COLORS[2], pitch: 0.9 },
+      { key: nextKey(), name: 'Character 1', emoji: '🙂', color: COLORS[0] },
+      { key: nextKey(), name: 'Character 2', emoji: '😎', color: COLORS[2] },
     ]);
   };
 
@@ -355,8 +466,9 @@ export function Maker({ navigate, profile }: Props) {
           <span className="eyebrow">Clip Maker</span>
           <h1>Turn any video into a party clip</h1>
           <p className="muted">
-            Upload a video up to 2:30, add characters, and mark who says what and when. Community clips show up in every party's clip
-            library — dub them at your next game night.
+            Videos dropped into the <code>clips/</code> folder on the server are picked up automatically — use the list below to mark
+            their lines and timing (the script is saved as a JSON file next to the video). You can also upload a new video up to
+            2:30 and share it with the community library.
           </p>
         </div>
 
@@ -364,7 +476,7 @@ export function Maker({ navigate, profile }: Props) {
           <div className="card success-card">
             <span className="success-emoji">🎉</span>
             <div>
-              <h3>“{savedClip.title}” is live in the library!</h3>
+              <h3>“{savedClip.title}” is saved and ready to play!</h3>
               <p className="muted small">Everyone can now pick it in the lobby's clip library.</p>
             </div>
             <div className="btn-row wrap">
@@ -408,8 +520,19 @@ export function Maker({ navigate, profile }: Props) {
                       onPlay={() => setPlaying(true)}
                       onPause={() => setPlaying(false)}
                       onSeeked={() => setVideoTime(videoRef.current?.currentTime || 0)}
+                      onLoadedMetadata={() => {
+                        const el = videoRef.current;
+                        if (!el) return;
+                        const d = el.duration;
+                        if (Number.isFinite(d) && d > 0) setVideo((v) => (v ? { ...v, duration: Math.min(MAX_DURATION, d) } : v));
+                      }}
                     />
                   </div>
+                  {editingName && (
+                    <div className="folder-edit-note small">
+                      🗂 Editing script for <code>{video.filename}</code> from the clips folder — saving writes the matching JSON file.
+                    </div>
+                  )}
                   <div className="transport">
                     <button type="button" className="btn btn-sm" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
                       {playing ? '⏸ Pause' : '▶ Play'}
@@ -420,7 +543,7 @@ export function Maker({ navigate, profile }: Props) {
                     <button type="button" className="btn btn-sm btn-ghost" onClick={() => seek(0)}>
                       ⏮ Start
                     </button>
-                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => fileRef.current?.click()}>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={changeVideo}>
                       🔄 Change video
                     </button>
                   </div>
@@ -493,6 +616,43 @@ export function Maker({ navigate, profile }: Props) {
                 </div>
               </section>
             )}
+
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <span className="eyebrow">Auto folder</span>
+                  <h3>Clips folder {folderVideos.length > 0 && <span className="count-badge">{folderVideos.length}</span>}</h3>
+                </div>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadFolder()}>
+                  ↻ Rescan
+                </button>
+              </div>
+              <p className="small muted">
+                Drop <code>.mp4</code>, <code>.webm</code> or <code>.m4v</code> videos into <code>clips/</code> on the server (or the mounted
+                folder in Docker){folderDir ? <> — <code>{folderDir}</code></> : null}. Each video needs a script (characters + lines) to be
+                playable.
+              </p>
+              {folderVideos.length === 0 && <p className="small muted">No videos in the clips folder yet.</p>}
+              <div className="custom-list">
+                {folderVideos.map((f) => (
+                  <div key={f.filename} className={cls('custom-row', video?.filename === f.filename && 'is-editing')}>
+                    <span className="custom-emoji">{f.script ? f.script.emoji : '🎞️'}</span>
+                    <div className="custom-info">
+                      <strong>{f.title}</strong>
+                      <span className="small muted">
+                        <code>{f.filename}</code>
+                        {f.hasScript && f.script
+                          ? ` · ${f.script.characters.length} ${plural(f.script.characters.length, 'role')} · ${f.script.lines.length} ${plural(f.script.lines.length, 'line')} · ${formatTime(f.script.duration)}`
+                          : ' · needs a script'}
+                      </span>
+                    </div>
+                    <button type="button" className="btn btn-sm btn-yellow" onClick={() => void editFolderVideo(f)} disabled={saving}>
+                      {f.hasScript ? '✎ Edit script' : '＋ Add script'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
 
             <section className="card">
               <div className="card-head">
@@ -603,24 +763,11 @@ export function Maker({ navigate, profile }: Props) {
                           />
                         ))}
                       </div>
-                      <label className="pitch-label small muted">
-                        Voice pitch
-                        <input
-                          type="range"
-                          min={0.6}
-                          max={1.8}
-                          step={0.05}
-                          value={c.pitch}
-                          onChange={(e) => updateChar(c.key, { pitch: Number(e.target.value) })}
-                          aria-label={`Character ${i + 1} voice pitch`}
-                        />
-                        <span className="mono">{c.pitch.toFixed(2)}</span>
-                      </label>
                     </div>
                   </div>
                 ))}
               </div>
-              <p className="small muted">Pitch shapes the cartoon voice used for the “Play original” preview in the lobby.</p>
+              <p className="small muted">Colors label characters on the timeline and during the party.</p>
             </section>
 
             <section className="card">
@@ -755,10 +902,19 @@ export function Maker({ navigate, profile }: Props) {
 
             <div className="maker-save">
               <button type="button" className="btn btn-big btn-yellow" onClick={() => void save()} disabled={saving || !video}>
-                {saving ? 'Uploading & saving…' : '🚀 Publish clip to the library'}
+                {saving
+                  ? video?.filename
+                    ? 'Saving script…'
+                    : 'Uploading & saving…'
+                  : video?.filename
+                    ? '💾 Save script to clips folder'
+                    : '🚀 Publish clip to the library'}
               </button>
               <span className="small muted">
-                {profile.name ? `Created by ${profile.name}. ` : ''}Videos are stored on this server under <code>data/uploads</code>. Only upload clips you can share.
+                {profile.name ? `Created by ${profile.name}. ` : ''}
+                {video?.filename
+                  ? `The script is saved next to the video as clips/${video.filename.replace(/\.[^.]+$/, '')}.json.`
+                  : 'Uploaded videos are stored on this server under data/uploads. Only upload clips you can share.'}
               </span>
             </div>
           </div>

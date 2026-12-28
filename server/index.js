@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { createClipStore } from './clips.js';
 import { registerRealtime } from './realtime.js';
+import { createDiscordAuth } from './discord.js';
+import { startBot } from './bot.js';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const DIST = path.join(ROOT, 'dist');
@@ -13,6 +15,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_UPLOAD_BYTES = 120 * 1024 * 1024;
+const PUBLIC_URL = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -22,6 +25,7 @@ const takes = new Map();
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', true);
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -30,7 +34,29 @@ const io = new Server(server, {
   pingTimeout: 25_000,
 });
 
-registerRealtime({ io, clipStore, takes });
+function getPublicBase(req) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  return `${proto}://${req.get('host')}`;
+}
+
+const discordAuth = createDiscordAuth({ app, getPublicBase });
+
+// Attach the verified Discord profile (if logged in) to each socket.
+io.use((socket, next) => {
+  const user = discordAuth.userFromCookieHeader(socket.handshake.headers.cookie);
+  if (user) {
+    socket.data.discordUser = {
+      id: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+    };
+  }
+  next();
+});
+
+const realtime = registerRealtime({ io, clipStore, takes });
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -51,6 +77,23 @@ app.get('/api/clips', (req, res) => {
     builtin,
     custom: custom.map((c) => ({ ...clipStore.publicCustomClip(c), owned: !!owner && c.ownerToken === owner })),
   });
+});
+
+function ownerTokenFrom(req) {
+  const token = String(req.get('x-owner-token') || '');
+  return token.length >= 8 && token.length <= 120 ? token : null;
+}
+
+// Folder clips: list every video in the clips folder (with its script, if written yet).
+app.get('/api/library', (_req, res) => {
+  res.json({ folder: clipStore.folderDir, videos: clipStore.listLibraryFiles() });
+});
+
+// Save the script (characters + lines + timing) for a video in the clips folder.
+app.put('/api/library/:filename', express.json({ limit: '256kb' }), (req, res) => {
+  const result = clipStore.saveFolderScript(String(req.params.filename || ''), req.body);
+  if (result.error) return res.status(400).json({ error: result.error });
+  res.json({ clip: result.clip });
 });
 
 app.post(
@@ -79,11 +122,6 @@ app.post(
   },
 );
 
-function ownerTokenFrom(req) {
-  const token = String(req.get('x-owner-token') || '');
-  return token.length >= 8 && token.length <= 120 ? token : null;
-}
-
 app.post('/api/clips', express.json({ limit: '256kb' }), (req, res) => {
   const ownerToken = ownerTokenFrom(req);
   if (!ownerToken) return res.status(401).json({ error: 'Missing creator token. Reload the page and try again.' });
@@ -100,7 +138,7 @@ app.delete('/api/clips/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Uploaded videos (supports range requests through express.static).
+// Uploaded videos and folder videos (express.static supports range requests).
 app.use(
   '/uploads',
   express.static(clipStore.uploadsDir, {
@@ -109,6 +147,38 @@ app.use(
     setHeaders: (res) => res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'),
   }),
 );
+app.use(
+  '/clips',
+  express.static(clipStore.folderDir, {
+    index: false,
+    fallthrough: false,
+    setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+  }),
+);
+
+// ------------------------------------------------------------- discord bot API
+
+app.post('/api/discord/room', express.json({ limit: '64kb' }), (req, res) => {
+  const expected = discordAuth.botToken;
+  if (!expected) {
+    return res.status(404).json({ error: 'The Discord bot is not configured on this server.' });
+  }
+  const got = String(req.get('x-bot-token') || '');
+  const a = Buffer.from(got);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Bad bot token.' });
+  }
+  const result = realtime.createDiscordRoom(req.body || {});
+  if (result.error) return res.status(400).json({ error: result.error });
+  const base = PUBLIC_URL || safePublicUrl(req.body?.publicUrl) || getPublicBase(req);
+  res.json({ code: result.code, url: `${base}/r/${result.code}` });
+});
+
+function safePublicUrl(raw) {
+  const s = String(raw || '').replace(/\/+$/, '');
+  return /^https?:\/\/[^\s/]+$/i.test(s) ? s : '';
+}
 
 // ------------------------------------------------------------- takes + rooms
 
@@ -155,9 +225,20 @@ app.use((err, _req, res, _next) => {
 });
 
 server.listen(PORT, HOST, () => {
+  const { builtin, custom } = clipStore.list();
   console.log(`\n  🎙️  Dub Party server running at http://localhost:${PORT}`);
   console.log(`      Data directory: ${DATA_DIR}`);
-  console.log(`      Built-in clips: ${clipStore.builtin.length} · Custom clips: ${clipStore.list().custom.length}\n`);
+  console.log(`      Clips folder: ${clipStore.folderDir} (${builtin.length} ready) · Community clips: ${custom.length}`);
+  console.log(`      Discord login: ${discordAuth.enabled ? 'on' : 'off (set DISCORD_CLIENT_ID + DISCORD_CLIENT_SECRET)'} · Bot: ${discordAuth.botToken ? 'on' : 'off'}\n`);
+  if (discordAuth.botToken && process.env.DISCORD_BOT_DISABLED !== '1') {
+    void startBot({
+      token: discordAuth.botToken,
+      clientId: process.env.DISCORD_CLIENT_ID || '',
+      guildId: process.env.DISCORD_GUILD_ID || '',
+      internalUrl: process.env.INTERNAL_URL || `http://127.0.0.1:${PORT}`,
+      publicUrl: PUBLIC_URL || `http://localhost:${PORT}`,
+    });
+  }
 });
 
 function shutdown() {

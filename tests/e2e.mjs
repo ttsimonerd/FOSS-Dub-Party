@@ -96,16 +96,16 @@ async function main() {
     await ana.waitForSelector('.hero h1');
     await ana.waitForSelector('.tile-host');
     await ana.waitForFunction(() => !document.querySelector('.conn-banner'), null, { timeout: 8000 });
-    await ana.waitForSelector('.stage-canvas');
+    await ana.waitForSelector('.stage-video');
     const heroStage = await ana.evaluate(() => {
-      const c = document.querySelector('.stage-canvas');
-      const d = c.getContext('2d').getImageData(4, 4, 1, 1).data;
-      return { w: c.width, h: c.height, px: [...d] };
+      const v = document.querySelector('.stage-video');
+      const r = v.getBoundingClientRect();
+      return { src: v.getAttribute('src'), w: Math.round(r.width), h: Math.round(r.height) };
     });
-    if (heroStage.w !== 960 || heroStage.h !== 540) throw new Error(`hero stage canvas has unexpected size ${heroStage.w}x${heroStage.h}`);
-    if (heroStage.px[0] + heroStage.px[1] + heroStage.px[2] < 12) throw new Error('hero stage canvas looks blank');
+    if (!/^\/clips\//.test(heroStage.src || '')) throw new Error(`hero stage video has unexpected src ${heroStage.src}`);
+    if (heroStage.w < 100 || heroStage.h < 50) throw new Error(`hero stage video has unexpected size ${heroStage.w}x${heroStage.h}`);
     await shot(ana, 'home');
-    done(`home loaded, socket connected, canvas scene ${heroStage.w}x${heroStage.h}`);
+    done(`home loaded, socket connected, video stage ${heroStage.src} (${heroStage.w}x${heroStage.h})`);
 
     step('Host creates a party');
     await ana.locator('.tile-host .btn-big').click();

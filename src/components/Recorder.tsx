@@ -3,10 +3,11 @@ import type { MicPrefs, RoomState, TakeMeta } from '../types';
 import { acquireMic, captureLine, micErrorMessage, type CaptureHandle, type MicSession } from '../lib/audio';
 import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
-import { getAudioCtx, speakGibberish, stopNodes, unlockAudio } from '../lib/voice';
 import { act } from '../lib/actions';
+import { analyzeLine, loadClipAudio, type LineGuideData } from '../lib/guide';
 import { Avatar, ScorePill, Spinner } from './Bits';
 import { Stage } from './Stage';
+import { LineGuide, type GuidePhase } from './LineGuide';
 import { cls, linesForPlayer, plural, scoreLabel } from '../lib/util';
 
 type Props = {
@@ -17,7 +18,7 @@ type Props = {
   onOpenMicSettings?: () => void;
 };
 
-type RecPhase = 'idle' | 'leadin' | 'recording' | 'saving';
+type RecPhase = GuidePhase;
 
 const LEAD = 0.5;
 const TAIL = 0.45;
@@ -36,13 +37,14 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
   const [previewing, setPreviewing] = useState(false);
   const [playingTake, setPlayingTake] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
+  const [guide, setGuide] = useState<LineGuideData | null>(null);
+  const [guideLoading, setGuideLoading] = useState(false);
+  const [guideFailed, setGuideFailed] = useState(false);
 
-  const sessionRef = useRef<MicSession | null>(null);
   const handleRef = useRef<CaptureHandle | null>(null);
   const rafRef = useRef(0);
   const beginRef = useRef(0);
-  const guideNodesRef = useRef<AudioScheduledSourceNode[]>([]);
-  const previewNodesRef = useRef<AudioScheduledSourceNode[]>([]);
+  const progressRef = useRef(-1);
   const previewRafRef = useRef(0);
   const previewingRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -73,8 +75,9 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     if (!current) return;
     if (recPhaseRef.current !== 'idle' || previewingRef.current) return;
     setStageTime(current.line.start);
+    progressRef.current = -1;
     const v = videoRef.current;
-    if (v && !clip.builtin) {
+    if (v) {
       try {
         v.pause();
         v.muted = true;
@@ -83,7 +86,38 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
         /* ignore */
       }
     }
-  }, [current, clip.builtin]);
+  }, [current]);
+
+  // Decode the original clip audio and build the waveform + pitch guide for the active line.
+  useEffect(() => {
+    if (!current) return;
+    let alive = true;
+    setGuide(null);
+    setGuideLoading(true);
+    setGuideFailed(false);
+    const line = current.line;
+    void (async () => {
+      const buffer = await loadClipAudio(clip.videoUrl);
+      if (!alive) return;
+      if (!buffer) {
+        setGuideLoading(false);
+        setGuideFailed(true);
+        return;
+      }
+      // Let "Loading…" paint before the (short) number crunching.
+      await new Promise((r) => window.setTimeout(r, 20));
+      if (!alive) return;
+      try {
+        setGuide(analyzeLine(buffer, line.start, line.end));
+      } catch {
+        setGuideFailed(true);
+      }
+      setGuideLoading(false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [clip.videoUrl, current?.lineIndex, current?.line.start, current?.line.end]);
 
   // Microphone session
   useEffect(() => {
@@ -98,7 +132,6 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
           return;
         }
         sess = s;
-        sessionRef.current = s;
         setSession(s);
         setMicState('ready');
       })
@@ -116,10 +149,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
       }
       cancelAnimationFrame(rafRef.current);
       cancelAnimationFrame(previewRafRef.current);
-      stopNodes(guideNodesRef.current);
-      stopNodes(previewNodesRef.current);
       sess?.stop();
-      sessionRef.current = null;
     };
   }, [mic]);
 
@@ -142,13 +172,12 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     previewingRef.current = false;
     setPreviewing(false);
     cancelAnimationFrame(previewRafRef.current);
-    stopNodes(previewNodesRef.current);
     const v = videoRef.current;
-    if (v && !clip.builtin) {
+    if (v) {
       v.pause();
       v.muted = true;
     }
-  }, [clip.builtin]);
+  }, []);
 
   const stopTakePlayback = useCallback(() => {
     const a = audioRef.current;
@@ -176,43 +205,34 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     [room.takes, me, current],
   );
 
+  /** Hint only: plays the original line once with sound. Recording itself stays silent. */
   const hearOriginal = () => {
     if (!current || recPhase !== 'idle') return;
+    const v = videoRef.current;
     if (previewing) {
       stopPreview();
       setStageTime(current.line.start);
       return;
     }
+    if (!v) return;
     stopTakePlayback();
-    unlockAudio();
     const line = current.line;
     const dur = line.end - line.start;
     const begin = performance.now();
     previewingRef.current = true;
     setPreviewing(true);
-    const ctx = getAudioCtx();
-    const v = videoRef.current;
-    if (clip.builtin) {
-      previewNodesRef.current = speakGibberish(ctx, line.text, {
-        pitch: current.character.pitch,
-        when: ctx.currentTime + 0.06,
-        duration: dur,
-        volume: 0.6,
-      });
-    } else if (v) {
-      v.muted = false;
-      v.volume = 0.9;
-      try {
-        v.currentTime = line.start;
-      } catch {
-        /* ignore */
-      }
-      void v.play().catch(() => undefined);
+    v.muted = false;
+    v.volume = 0.9;
+    try {
+      v.currentTime = line.start;
+    } catch {
+      /* ignore */
     }
+    void v.play().catch(() => undefined);
     const tick = () => {
       if (!previewingRef.current) return;
       const elapsed = (performance.now() - begin) / 1000;
-      const t = clip.builtin ? line.start + elapsed : v?.currentTime ?? line.start + elapsed;
+      const t = v.paused ? line.start + elapsed : v.currentTime;
       setStageTime(Math.min(clip.duration, t));
       if (elapsed >= dur + 0.15) {
         stopPreview();
@@ -234,73 +254,55 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     if (recPhaseRef.current !== 'idle') return;
     stopTakePlayback();
     if (previewingRef.current) stopPreview();
-    unlockAudio();
 
     const line = cur.line;
     const lineDur = line.end - line.start;
     const video = videoRef.current;
 
-    const handle = captureLine(
-      {
-        stream: sess.recordStream,
-        analyser: sess.analyser,
-        lineDuration: lineDur,
-        leadSec: LEAD,
-        tailSec: TAIL,
-        play: (lead) => {
-          const ctx = getAudioCtx();
-          if (room.settings.guideVoice) {
-            if (clip.builtin) {
-              guideNodesRef.current = speakGibberish(ctx, line.text, {
-                pitch: cur.character.pitch,
-                when: ctx.currentTime + 0.06 + lead,
-                duration: lineDur,
-                volume: 0.28,
-              });
-            } else if (video) {
-              video.muted = false;
-              video.volume = 0.25;
-              try {
-                video.currentTime = line.start - lead;
-              } catch {
-                /* ignore */
-              }
-              void video.play().catch(() => undefined);
-            }
-          } else if (video) {
-            video.muted = true;
-            try {
-              video.currentTime = line.start - lead;
-            } catch {
-              /* ignore */
-            }
-            void video.play().catch(() => undefined);
+    const handle = captureLine({
+      stream: sess.recordStream,
+      analyser: sess.analyser,
+      lineDuration: lineDur,
+      leadSec: LEAD,
+      tailSec: TAIL,
+      play: (lead) => {
+        // Silent guide: the original video plays muted so you copy the waveform shape.
+        if (video) {
+          video.muted = true;
+          try {
+            video.currentTime = Math.max(0, line.start - lead);
+          } catch {
+            /* ignore */
           }
-          setRecPhase('leadin');
-          beginRef.current = performance.now();
-          const tick = () => {
-            const elapsed = (performance.now() - beginRef.current) / 1000;
-            let t = line.start - lead + elapsed;
-            if (!clip.builtin && video && !video.paused) t = video.currentTime;
-            setStageTime(Math.max(0, Math.min(clip.duration, t)));
-            if (elapsed < lead) setRecPhase('leadin');
-            else if (elapsed < lead + lineDur + TAIL) setRecPhase('recording');
-            if (elapsed >= lead + lineDur + TAIL) return;
-            rafRef.current = requestAnimationFrame(tick);
-          };
+          void video.play().catch(() => undefined);
+        }
+        progressRef.current = -lead;
+        setRecPhase('leadin');
+        beginRef.current = performance.now();
+        const tick = () => {
+          const elapsed = (performance.now() - beginRef.current) / 1000;
+          let t = line.start - lead + elapsed;
+          if (video && !video.paused) t = video.currentTime;
+          setStageTime(Math.max(0, Math.min(clip.duration, t)));
+          progressRef.current = elapsed - lead;
+          if (elapsed < lead) setRecPhase('leadin');
+          else if (elapsed < lead + lineDur + TAIL) setRecPhase('recording');
+          if (elapsed >= lead + lineDur + TAIL) return;
           rafRef.current = requestAnimationFrame(tick);
-        },
-        onFinishVisual: () => {
-          cancelAnimationFrame(rafRef.current);
-          stopNodes(guideNodesRef.current);
-          if (video) {
-            video.pause();
-            video.muted = true;
-          }
-          setStageTime(line.end);
-          setRecPhase('idle');
-        },
-      });
+        };
+        rafRef.current = requestAnimationFrame(tick);
+      },
+      onFinishVisual: () => {
+        cancelAnimationFrame(rafRef.current);
+        if (video) {
+          video.pause();
+          video.muted = true;
+        }
+        progressRef.current = -1;
+        setStageTime(line.end);
+        setRecPhase('idle');
+      },
+    });
     handleRef.current = handle;
 
     void handle.promise.then(async (res) => {
@@ -344,16 +346,19 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     });
   };
 
+  const sessionRef = useRef<MicSession | null>(null);
+  sessionRef.current = session;
+
   const cancelTake = () => {
     handleRef.current?.cancel();
     handleRef.current = null;
     cancelAnimationFrame(rafRef.current);
-    stopNodes(guideNodesRef.current);
     const v = videoRef.current;
     if (v) {
       v.pause();
       v.muted = true;
     }
+    progressRef.current = -1;
     setRecPhase('idle');
     if (current) setStageTime(current.line.start);
   };
@@ -403,9 +408,6 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
 
   const line = current.line;
   const lineDur = line.end - line.start;
-  const karaoke = Math.max(0, Math.min(1, (stageTime - line.start) / lineDur));
-  const inLine = stageTime >= line.start && stageTime <= line.end;
-  const activeIds = inLine && (recPhase === 'recording' || previewing) ? [current.character.id] : [];
   const atLimit = takesForCurrent.length >= maxTakes;
   const busy = recPhase !== 'idle';
   const nextMissing = myLines.find((l) => !room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex));
@@ -420,29 +422,90 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
               {current.character.name} <span className="muted">· your line {myLines.findIndex((l) => l.lineIndex === current.lineIndex) + 1} of {myLines.length}</span>
             </h2>
           </div>
-          {room.settings.guideVoice && <span className="pill pill-ghost small">🎧 guide voice on</span>}
+          <span className="pill pill-ghost small">🔇 silent shape guide</span>
         </div>
         <Stage
           clip={clip}
           time={stageTime}
-          activeIds={activeIds}
           videoRef={videoRef}
           syncVideo={false}
           cover={room.settings.noPreview ? 'Blind take — no peeking' : undefined}
         />
-        <div className="karaoke">
-          <div className="karaoke-cue" style={{ left: `${Math.max(0, Math.min(100, ((line.start - (line.start - LEAD)) / (LEAD + lineDur + TAIL + 0.4)) * 100))}%` }} />
-          <div className="karaoke-fill" style={{ width: `${karaoke * 100}%` }} />
+        <div className="rec-line">
+          <p className="line-text">“{line.text}”</p>
+          <div className="line-time mono small muted">
+            {line.start.toFixed(2)}s → {line.end.toFixed(2)}s · {lineDur.toFixed(1)}s
+          </div>
         </div>
+        <LineGuide
+          guide={guide}
+          loading={guideLoading}
+          failed={guideFailed}
+          analyser={session?.analyser ?? null}
+          phase={recPhase}
+          progressRef={progressRef}
+          lineDuration={lineDur}
+        />
         <div className="rec-status-row">
           <span className={cls('rec-dot', recPhase === 'recording' && 'is-live', recPhase === 'leadin' && 'is-leadin')} />
           <span className="small">
-            {recPhase === 'leadin' && 'Get ready… the mic opens when the cue starts.'}
-            {recPhase === 'recording' && 'Recording now — go!'}
+            {recPhase === 'leadin' && 'Get ready… the mic opens when the playhead starts.'}
+            {recPhase === 'recording' && 'Recording now — copy the pink shape!'}
             {recPhase === 'saving' && 'Saving your take…'}
-            {recPhase === 'idle' && (previewing ? 'Playing the original line…' : `Cue starts at ${line.start.toFixed(1)}s — lead-in is ${LEAD.toFixed(1)}s.`)}
+            {recPhase === 'idle' &&
+              (previewing ? 'Playing the original line (hint)…' : 'Copy the pink shape with your voice. The original stays silent.')}
           </span>
         </div>
+
+        {micState === 'starting' && <Spinner label="Opening your microphone…" />}
+        {micState === 'error' && (
+          <div className="alert alert-err" role="alert">
+            <strong>Mic problem:</strong> {micError}
+            <div className="btn-row">
+              <button type="button" className="btn btn-sm" onClick={() => onOpenMicSettings?.()}>
+                🎤 Mic settings
+              </button>
+            </div>
+          </div>
+        )}
+        {micState === 'ready' && (
+          <>
+            <div className="record-actions">
+              {recPhase === 'idle' ? (
+                <button
+                  type="button"
+                  className="btn btn-big btn-yellow"
+                  onClick={startRecord}
+                  disabled={previewing || atLimit}
+                >
+                  🎙 {takesForCurrent.length === 0 ? 'Record line' : 'Retake'}
+                </button>
+              ) : recPhase === 'saving' ? (
+                <button type="button" className="btn btn-big" disabled>
+                  Saving…
+                </button>
+              ) : (
+                <button type="button" className="btn btn-big btn-danger" onClick={cancelTake}>
+                  ■ Stop
+                </button>
+              )}
+              <button type="button" className="btn" onClick={hearOriginal} disabled={recPhase !== 'idle'}>
+                {previewing ? '■ Stop original' : '🎧 Hear original'}
+              </button>
+              {onOpenMicSettings && (
+                <button type="button" className="btn btn-ghost" onClick={onOpenMicSettings} disabled={busy || previewing}>
+                  🎤 Mic
+                </button>
+              )}
+            </div>
+            <p className="small muted">
+              {atLimit
+                ? `Retake limit reached (${maxTakes} ${plural(maxTakes, 'take')} per line). Star your best take, or delete one to record again.`
+                : `${takesForCurrent.length} of ${maxTakes === 50 ? 'unlimited' : maxTakes} ${plural(maxTakes, 'take')} used.`}{' '}
+              Nothing leaves your browser until a take finishes.
+            </p>
+          </>
+        )}
       </div>
 
       <div className="rec-panel">
@@ -472,62 +535,11 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
             <Avatar emoji={current.character.emoji} color={current.character.color} size={44} />
             <div>
               <span className="eyebrow">{current.character.name} says</span>
-              <div className="line-time mono small muted">
-                {line.start.toFixed(2)}s → {line.end.toFixed(2)}s · {lineDur.toFixed(1)}s
+              <div className="small muted">
+                Match the loudness bars and the pitch line of the original. Your voice draws in cyan on top.
               </div>
             </div>
           </div>
-          <p className="line-text">“{line.text}”</p>
-
-          {micState === 'starting' && <Spinner label="Opening your microphone…" />}
-          {micState === 'error' && (
-            <div className="alert alert-err" role="alert">
-              <strong>Mic problem:</strong> {micError}
-              <div className="btn-row">
-                <button type="button" className="btn btn-sm" onClick={() => onOpenMicSettings?.()}>
-                  🎤 Mic settings
-                </button>
-              </div>
-            </div>
-          )}
-          {micState === 'ready' && (
-            <>
-              <div className="record-actions">
-                {recPhase === 'idle' ? (
-                  <button
-                    type="button"
-                    className="btn btn-big btn-yellow"
-                    onClick={startRecord}
-                    disabled={previewing || atLimit || takesForCurrent.length >= maxTakes}
-                  >
-                    🎙 {takesForCurrent.length === 0 ? 'Record line' : 'Retake'}
-                  </button>
-                ) : recPhase === 'saving' ? (
-                  <button type="button" className="btn btn-big" disabled>
-                    Saving…
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn-big btn-danger" onClick={cancelTake}>
-                    ■ Stop
-                  </button>
-                )}
-                <button type="button" className="btn" onClick={hearOriginal} disabled={recPhase !== 'idle'}>
-                  {previewing ? '■ Stop original' : '🎧 Hear original'}
-                </button>
-                {onOpenMicSettings && (
-                  <button type="button" className="btn btn-ghost" onClick={onOpenMicSettings} disabled={busy || previewing}>
-                    🎤 Mic
-                  </button>
-                )}
-              </div>
-              <p className="small muted">
-                {atLimit
-                  ? `Retake limit reached (${maxTakes} ${plural(maxTakes, 'take')} per line). Star your best take, or delete one to record again.`
-                  : `${takesForCurrent.length} of ${maxTakes === 50 ? 'unlimited' : maxTakes} ${plural(maxTakes, 'take')} used.`}{' '}
-                Nothing leaves your browser until a take finishes.
-              </p>
-            </>
-          )}
         </div>
 
         <div className="card takes-card">
@@ -555,18 +567,16 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
                   >
                     {t.starred ? '★ Best' : '☆ Star'}
                   </button>
-                  {room.settings.retakes < 0 || takesForCurrent.length > 0 ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => recordAnotherCheck(t)}
-                      disabled={busy || t.starred}
-                      aria-label={`Delete take ${i + 1}`}
-                      title={t.starred ? 'Star another take first to delete this one' : 'Delete this take'}
-                    >
-                      🗑
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => recordAnotherCheck(t)}
+                    disabled={busy || t.starred}
+                    aria-label={`Delete take ${i + 1}`}
+                    title={t.starred ? 'Star another take first to delete this one' : 'Delete this take'}
+                  >
+                    🗑
+                  </button>
                 </span>
               </div>
             ))}

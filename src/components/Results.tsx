@@ -73,7 +73,7 @@ export function Results({ room, me, isHost }: Props) {
               {bestWinners.map((p) => (
                 <div key={p.id} className="winner-card">
                   <span className="winner-crown">👑</span>
-                  <Avatar emoji={p.emoji} color={p.color} size={64} ring />
+                  <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={64} ring />
                   <strong>{p.name}</strong>
                   <span className="small muted">
                     {res.maxVotes} {plural(res.maxVotes, 'vote')}
@@ -87,7 +87,7 @@ export function Results({ room, me, isHost }: Props) {
               const votes = res.tally[p.id] || 0;
               return (
                 <div key={p.id} className="tally-row">
-                  <Avatar emoji={p.emoji} color={p.color} size={26} />
+                  <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={26} />
                   <span className="tally-name">
                     {p.name}
                     {p.id === me ? ' (you)' : ''}
@@ -130,7 +130,7 @@ export function Results({ room, me, isHost }: Props) {
                       return (
                         <div key={p.id} className={cls('vs-result-side', won && 'is-winner', r.tied && 'is-tie')}>
                           <span className={cls('vs-side', i === 0 ? 'side-a' : 'side-b')}>{i === 0 ? 'A' : 'B'}</span>
-                          <Avatar emoji={p.emoji} color={p.color} size={40} />
+                          <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={40} />
                           <strong>{p.name}</strong>
                           <span className="mono">{votes} {plural(votes, 'vote')}</span>
                           <span className="small">{r.tied ? '🤝 Tie' : won ? '🏆 Winner' : '—'}</span>
@@ -161,7 +161,7 @@ export function Results({ room, me, isHost }: Props) {
             return (
               <div key={d.playerId} className={cls('score-row', isCueMaster && d.score > 0 && 'is-master')}>
                 <span className="score-rank">{isCueMaster && d.score > 0 ? '🏆' : `#${i + 1}`}</span>
-                <Avatar emoji={p.emoji} color={p.color} size={34} />
+                <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={34} />
                 <div className="score-who">
                   <strong>
                     {p.name}

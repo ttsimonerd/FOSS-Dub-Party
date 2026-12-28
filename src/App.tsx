@@ -18,6 +18,16 @@ type Ack = {
   state?: RoomState;
 };
 
+export type DiscordUser = {
+  id: string;
+  username: string;
+  globalName?: string;
+  displayName: string;
+  avatarUrl: string;
+  guildId?: string | null;
+  guildName?: string;
+};
+
 export function App() {
   const [path, setPath] = useState(() => window.location.pathname);
   const [profile, setProfileState] = useState<Profile>(() => loadProfile());
@@ -26,6 +36,8 @@ export function App() {
   const [room, setRoom] = useState<RoomState | null>(null);
   const [connected, setConnected] = useState(() => socket.connected);
   const [bootstrapped, setBootstrapped] = useState(false);
+  const [discord, setDiscord] = useState<DiscordUser | null>(null);
+  const [discordEnabled, setDiscordEnabled] = useState(false);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -55,6 +67,53 @@ export function App() {
   const updateMic = useCallback((m: MicPrefs) => {
     setMicState(m);
     saveMicPrefs(m);
+  }, []);
+
+  const applyDiscordProfile = useCallback((user: DiscordUser) => {
+    setProfileState((prev) => {
+      const next: Profile = { ...prev, name: user.displayName.slice(0, 16), avatarUrl: user.avatarUrl };
+      saveProfile(next);
+      return next;
+    });
+  }, []);
+
+  // Optional Discord login: load who is signed in and use their server name + avatar.
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then((data: { user?: DiscordUser | null; discord?: boolean }) => {
+        if (!alive) return;
+        setDiscordEnabled(!!data.discord);
+        setDiscord(data.user || null);
+        if (data.user) applyDiscordProfile(data.user);
+      })
+      .catch(() => undefined);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('auth') === 'error' || params.get('auth') === 'state' || params.get('auth') === 'denied') {
+      toast('Discord login did not work. Try again.', 'err');
+      params.delete('auth');
+      const q = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${q ? `?${q}` : ''}${window.location.hash}`);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [applyDiscordProfile]);
+
+  const logoutDiscord = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      /* ignore */
+    }
+    setDiscord(null);
+    setProfileState((prev) => {
+      const next: Profile = { ...prev, avatarUrl: undefined };
+      saveProfile(next);
+      return next;
+    });
+    toast('Logged out of Discord.', 'info');
   }, []);
 
   const storeAck = useCallback((res: Ack): boolean => {
@@ -227,6 +286,9 @@ export function App() {
         joinParty={joinParty}
         leaveParty={leaveParty}
         navigate={navigate}
+        discord={discord}
+        discordEnabled={discordEnabled}
+        onDiscordLogout={logoutDiscord}
       />
     );
   } else if (/^\/maker\/?$/.test(path)) {
@@ -245,6 +307,9 @@ export function App() {
         connected={connected}
         hasSession={!!session}
         onResume={() => session && navigate(`/r/${session.code}`)}
+        discord={discord}
+        discordEnabled={discordEnabled}
+        onDiscordLogout={logoutDiscord}
       />
     );
   }

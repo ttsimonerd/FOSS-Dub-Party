@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Clip, MicPrefs, Profile, PublicRoom } from '../types';
-import builtinRaw from '../../shared/clips.json';
+import type { DiscordUser } from '../App';
 import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
 import { cls, formatTime, plural } from '../lib/util';
 import { Avatar, EmojiPicker, Modal } from '../components/Bits';
 import { Stage } from '../components/Stage';
 import { MicSettings } from '../components/MicSettings';
-
-const BUILTIN: Clip[] = (builtinRaw as Array<Omit<Clip, 'builtin'>>).map((c) => ({ ...c, builtin: true }));
 
 type Props = {
   profile: Profile;
@@ -22,25 +20,37 @@ type Props = {
   connected: boolean;
   hasSession: boolean;
   onResume: () => void;
+  discord: DiscordUser | null;
+  discordEnabled: boolean;
+  onDiscordLogout: () => void;
 };
 
 function HeroStage({ clip }: { clip: Clip }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [t, setT] = useState(0);
   useEffect(() => {
-    let raf = 0;
-    const begin = performance.now();
-    const loop = () => {
-      setT(((performance.now() - begin) / 1000) % clip.duration);
-      raf = requestAnimationFrame(loop);
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = true;
+    v.loop = true;
+    try {
+      v.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+    void v.play().catch(() => undefined);
+    const id = window.setInterval(() => setT(v.currentTime || 0), 80);
+    return () => {
+      window.clearInterval(id);
+      v.pause();
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [clip.duration]);
-  const active = clip.lines.filter((l) => t >= l.start && t < l.end).map((l) => l.characterId);
-  return <Stage clip={clip} time={t} activeIds={active} />;
+  }, [clip.id]);
+  return <Stage clip={clip} time={t} videoRef={videoRef} syncVideo={false} />;
 }
 
-export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, quickMatch, navigate, connected, hasSession, onResume }: Props) {
+export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, quickMatch, navigate, connected, hasSession, onResume, discord, discordEnabled, onDiscordLogout }: Props) {
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(true);
   const [publicRooms, setPublicRooms] = useState<PublicRoom[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [code, setCode] = useState('');
@@ -51,12 +61,34 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
   const codeRef = useRef<HTMLInputElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
-  const heroClip = useMemo(() => {
-    const pick = new URLSearchParams(location.search).get('clip');
-    return BUILTIN.find((c) => c.id === pick) || BUILTIN[Math.floor(Math.random() * BUILTIN.length)] || BUILTIN[0];
+  // Clip library comes from the server: videos in the clips/ folder + community clips.
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/clips')
+      .then((r) => r.json())
+      .then((data: { builtin?: Clip[]; custom?: Clip[] }) => {
+        if (!alive) return;
+        setClips([...(data.builtin || []), ...(data.custom || [])]);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLibraryLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
-  const [heroIdx, setHeroIdx] = useState(() => BUILTIN.findIndex((c) => c.id === heroClip.id));
-  const hero = BUILTIN[heroIdx] || heroClip;
+
+  const [heroIdx, setHeroIdx] = useState(0);
+  useEffect(() => {
+    if (!clips.length) return;
+    const pick = new URLSearchParams(location.search).get('clip');
+    const idx = clips.findIndex((c) => c.id === pick);
+    if (idx >= 0) setHeroIdx(idx);
+    else if (heroIdx >= clips.length) setHeroIdx(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clips]);
+  const hero = clips.length ? clips[heroIdx] || clips[0] : null;
 
   const refreshRooms = useCallback(async () => {
     if (!connected) return;
@@ -121,7 +153,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
             🎤 Mic: {mic.noise === 'off' ? 'raw' : mic.noise}
           </button>
           <button type="button" className="btn btn-sm" onClick={() => setShowProfile(true)} aria-label="Edit profile">
-            <Avatar emoji={profile.emoji} color={profile.color} size={24} />
+                          <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={24} />
             <span className="nav-name">{profile.name || 'Set name'}</span>
           </button>
         </nav>
@@ -173,24 +205,38 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
           </div>
           <div className="hero-poster">
             <div className="poster-frame">
-              <div className="poster-top">
-                <span className="pill pill-pink">● ON AIR</span>
-                <span className="poster-title">{hero.title}</span>
-              </div>
-              <HeroStage clip={hero} />
-              <div className="poster-bottom">
-                <span>{hero.emoji} {hero.tagline}</span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-yellow"
-                  onClick={() => setHeroIdx((heroIdx + 1) % BUILTIN.length)}
-                  aria-label="Show another clip"
-                >
-                  🔀 Next clip
-                </button>
-              </div>
+              {hero ? (
+                <>
+                  <div className="poster-top">
+                    <span className="pill pill-pink">● ON AIR</span>
+                    <span className="poster-title">{hero.title}</span>
+                  </div>
+                  <HeroStage clip={hero} />
+                  <div className="poster-bottom">
+                    <span>{hero.emoji} {hero.tagline}</span>
+                    {clips.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-yellow"
+                        onClick={() => setHeroIdx((heroIdx + 1) % clips.length)}
+                        aria-label="Show another clip"
+                      >
+                        🔀 Next clip
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="poster-empty">
+                  <span className="poster-empty-emoji">🎞️</span>
+                  <strong>{libraryLoading ? 'Loading clips…' : 'No clips yet'}</strong>
+                  <span className="small muted">
+                    {libraryLoading ? 'One moment.' : 'Drop MP4 or WebM videos into the clips/ folder on the server — or add one in the Clip Maker.'}
+                  </span>
+                </div>
+              )}
             </div>
-            <div className="poster-sticker">100% ORIGINAL CLIPS · ORIGINAL VOICES</div>
+            <div className="poster-sticker">YOUR CLIPS · YOUR VOICES</div>
           </div>
         </section>
 
@@ -291,10 +337,11 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
 
             <div className="tile tile-browse">
               <span className="tile-emoji">🎞️</span>
-              <h3>Built-in clip library</h3>
-              <p>{BUILTIN.length} original animated scenes with cartoon voices — no copyright worries, no downloads.</p>
+              <h3>Clip library</h3>
+              <p>{clips.length} video {plural(clips.length, 'clip')} loaded from the clips/ folder and the Clip Maker — no animations, only real video.</p>
+              {clips.length === 0 && <p className="small muted">{libraryLoading ? 'Loading…' : 'Empty for now. Add videos in the Clip Maker or drop them into the clips/ folder.'}</p>}
               <div className="mini-clip-row">
-                {BUILTIN.map((c, i) => (
+                {clips.map((c, i) => (
                   <button
                     key={c.id}
                     type="button"
@@ -324,14 +371,14 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               <span className="step-num">1</span>
               <div>
                 <h3>Pick a clip &amp; cast the roles</h3>
-                <p>Choose an animated scene (or your own upload). Drag friends onto characters — one actor per role, or two for a Versus duel. Extra friends spectate, chat and vote.</p>
+                <p>Choose a video clip (or your own upload). Drag friends onto characters — one actor per role, or two for a Versus duel. Extra friends spectate, chat and vote.</p>
               </div>
             </li>
             <li>
               <span className="step-num">2</span>
               <div>
                 <h3>Record blind</h3>
-                <p>Each actor gets a cue bar for every line. The original voice can play softly in your headphones as a guide. No one hears anyone else's takes — retake and star your best. In Turns mode, one actor records at a time in story order.</p>
+                <p>Each actor sees the video, the line, and a pink waveform + pitch line to copy with their own voice. The original stays silent (the hint button plays it once). Your live mic draws on top in cyan, with a level meter. No one hears anyone else's takes — retake and star your best. In Turns mode, one actor records at a time in story order.</p>
               </div>
             </li>
             <li>
@@ -378,10 +425,10 @@ docker compose up -d
         <div>
           <strong>🎙️ DUB PARTY</strong> · MIT licensed · free &amp; open source
         </div>
-        <div className="small muted">
-          Built as a free, browser-based reimagining of the party dubbing games we love. Not affiliated with, endorsed by, or
-          containing assets from Dub Night Live or any other game. All built-in clips and voices are original.
-        </div>
+                  <div className="small muted">
+            Built as a free, browser-based party dubbing game. Not affiliated with, endorsed by, or containing assets from any other game.
+            The clips are the ones you put in the clips/ folder or upload yourself.
+          </div>
       </footer>
 
       <Modal open={showMic} title="Microphone settings" onClose={() => setShowMic(false)}>
@@ -391,7 +438,7 @@ docker compose up -d
       <Modal open={showProfile} title="Your stage identity" onClose={() => setShowProfile(false)}>
         <div className="profile-form">
           <div className="profile-preview">
-            <Avatar emoji={profile.emoji} color={profile.color} size={64} />
+            <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={64} />
             <div className="field">
               <label htmlFor="profile-name-modal">Stage name</label>
               <input
@@ -405,7 +452,25 @@ docker compose up -d
             </div>
           </div>
           <EmojiPicker value={profile.emoji} color={profile.color} onChange={(emoji) => onProfile({ ...profile, emoji })} onColor={(color) => onProfile({ ...profile, color })} />
-          <p className="small muted">Saved in this browser only. No account, no email, no tracking.</p>
+          {discord ? (
+            <div className="discord-user">
+              <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={36} />
+              <div className="grow">
+                <strong>Discord: {discord.displayName}</strong>
+                <div className="small muted">Your server name and avatar are used while you are logged in.</div>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onDiscordLogout}>
+                Log out
+              </button>
+            </div>
+          ) : (
+            discordEnabled && (
+              <a className="btn btn-sm discord-login" href={`/api/auth/discord?next=${encodeURIComponent('/')}`}>
+                Use your Discord name &amp; avatar
+              </a>
+            )
+          )}
+          <p className="small muted">Saved in this browser only. No account, no email, no tracking. Discord login is optional.</p>
         </div>
       </Modal>
     </div>

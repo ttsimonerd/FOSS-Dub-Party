@@ -21,6 +21,7 @@
   "dependencies": {
     "@fontsource/anton": "^6.0.1",
     "@fontsource/inter": "^6.0.1",
+    "discord.js": "^14.29.0",
     "express": "^5.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
