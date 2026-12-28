@@ -13,6 +13,14 @@
     <meta property="og:description" content="Mute the clip. Cast your friends. Record blind. Watch the premiere. Free and open source." />
     <meta property="og:type" content="website" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Apply saved appearance settings before the page paints (no flash).
+      try {
+        var savedTheme = localStorage.getItem('dubparty.theme');
+        if (savedTheme) document.documentElement.setAttribute('data-theme', savedTheme);
+        if (localStorage.getItem('dubparty.motion') === 'reduced') document.documentElement.setAttribute('data-motion', 'reduced');
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

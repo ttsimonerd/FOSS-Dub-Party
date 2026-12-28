@@ -46,6 +46,81 @@ function writeJSON(key: string, value: unknown) {
   }
 }
 
+export type ThemeId = 'night' | 'daylight' | 'ocean' | 'ember' | 'cinema';
+
+export type ThemeInfo = {
+  id: ThemeId;
+  label: string;
+  hint: string;
+  /** Swatch preview colours (kept in sync with styles.css). */
+  bg: string;
+  panel: string;
+  ink: string;
+  accent: string;
+  second: string;
+  themeColor: string;
+};
+
+export const THEMES: ThemeInfo[] = [
+  { id: 'night', label: 'Studio Night', hint: 'Charcoal, signal red and warm gold.', bg: '#0b0c0f', panel: '#222633', ink: '#f2efe9', accent: '#ff5b45', second: '#f4c15a', themeColor: '#0b0c0f' },
+  { id: 'daylight', label: 'Daylight', hint: 'Warm paper with deep ink.', bg: '#f5f2ec', panel: '#ffffff', ink: '#1f1c18', accent: '#d63c26', second: '#e8b043', themeColor: '#f5f2ec' },
+  { id: 'ocean', label: 'Ocean', hint: 'Deep blue with aqua and sun yellow.', bg: '#071018', panel: '#183049', ink: '#e8f3fb', accent: '#3ec8e0', second: '#ffd166', themeColor: '#071018' },
+  { id: 'ember', label: 'Ember', hint: 'Warm espresso with orange and rose.', bg: '#130d0b', panel: '#33231d', ink: '#f7efe7', accent: '#ff7a3d', second: '#ffcf6b', themeColor: '#130d0b' },
+  { id: 'cinema', label: 'Cinema', hint: 'Black, cream and one red accent.', bg: '#0d0d0d', panel: '#282828', ink: '#f5f2ea', accent: '#e8342b', second: '#e8dcc0', themeColor: '#0d0d0d' },
+];
+
+export const DEFAULT_THEME: ThemeId = 'night';
+
+function isThemeId(v: string | null): v is ThemeId {
+  return !!v && THEMES.some((t) => t.id === v);
+}
+
+export function loadTheme(): ThemeId {
+  try {
+    const id = localStorage.getItem('dubparty.theme');
+    return isThemeId(id) ? id : DEFAULT_THEME;
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+export function applyTheme(id: ThemeId) {
+  const theme = THEMES.find((t) => t.id === id) || THEMES[0];
+  document.documentElement.setAttribute('data-theme', theme.id);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme.themeColor);
+}
+
+export function saveTheme(id: ThemeId) {
+  try {
+    localStorage.setItem('dubparty.theme', id);
+  } catch {
+    /* private mode: ignore */
+  }
+  applyTheme(id);
+}
+
+export function loadReducedMotion(): boolean {
+  try {
+    return localStorage.getItem('dubparty.motion') === 'reduced';
+  } catch {
+    return false;
+  }
+}
+
+export function applyReducedMotion(on: boolean) {
+  document.documentElement.setAttribute('data-motion', on ? 'reduced' : 'full');
+}
+
+export function saveReducedMotion(on: boolean) {
+  try {
+    localStorage.setItem('dubparty.motion', on ? 'reduced' : 'full');
+  } catch {
+    /* private mode: ignore */
+  }
+  applyReducedMotion(on);
+}
+
 export function loadProfile(): Profile {
   return readJSON<Profile>('dubparty.profile', DEFAULT_PROFILE);
 }

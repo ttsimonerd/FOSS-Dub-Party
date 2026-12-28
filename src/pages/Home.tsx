@@ -4,7 +4,7 @@ import type { DiscordUser } from '../App';
 import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
 import { cls, formatTime, plural } from '../lib/util';
-import { Avatar, EmojiPicker, Modal } from '../components/Bits';
+import { Avatar, EmojiPicker, Modal, ThemeBar } from '../components/Bits';
 import { Stage } from '../components/Stage';
 import { MicSettings } from '../components/MicSettings';
 
@@ -452,6 +452,7 @@ docker compose up -d
             </div>
           </div>
           <EmojiPicker value={profile.emoji} color={profile.color} onChange={(emoji) => onProfile({ ...profile, emoji })} onColor={(color) => onProfile({ ...profile, color })} />
+          <ThemeBar />
           {discord ? (
             <div className="discord-user">
               <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={36} />

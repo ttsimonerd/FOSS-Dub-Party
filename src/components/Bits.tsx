@@ -1,5 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AVATAR_COLORS, AVATAR_EMOJIS, cls } from '../lib/util';
+import {
+  AVATAR_COLORS,
+  AVATAR_EMOJIS,
+  THEMES,
+  cls,
+  loadReducedMotion,
+  loadTheme,
+  saveReducedMotion,
+  saveTheme,
+  type ThemeId,
+} from '../lib/util';
 import { onToast, type ToastItem } from '../lib/toast';
 
 export function Avatar({
@@ -138,6 +148,54 @@ export function EmojiPicker({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Appearance bar for the profile popup: theme choice and reduced motion. */
+export function ThemeBar() {
+  const [theme, setTheme] = useState<ThemeId>(() => loadTheme());
+  const [calm, setCalm] = useState<boolean>(() => loadReducedMotion());
+  const pickTheme = (id: ThemeId) => {
+    setTheme(id);
+    saveTheme(id);
+  };
+  const pickMotion = (on: boolean) => {
+    setCalm(on);
+    saveReducedMotion(on);
+  };
+  return (
+    <div className="pref-bar">
+      <div className="pref-title">Appearance</div>
+      <div className="pref-block">
+        <span className="field-label" id="theme-picker-label">
+          Theme
+        </span>
+        <div className="theme-picker" role="radiogroup" aria-labelledby="theme-picker-label">
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={theme === t.id}
+              className={cls('theme-swatch', theme === t.id && 'is-active')}
+              onClick={() => pickTheme(t.id)}
+              title={t.hint}
+            >
+              <span className="theme-preview" style={{ background: t.bg }} aria-hidden="true">
+                <span className="theme-preview-card" style={{ background: t.panel }} />
+                <span className="theme-preview-dots">
+                  <i style={{ background: t.accent }} />
+                  <i style={{ background: t.second }} />
+                  <i style={{ background: t.ink }} />
+                </span>
+              </span>
+              <span className="theme-name">{t.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <Toggle checked={calm} onChange={pickMotion} label="Reduce motion" hint="Turn off transitions and floating effects." />
     </div>
   );
 }

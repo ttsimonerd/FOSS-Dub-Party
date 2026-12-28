@@ -3,7 +3,7 @@ import type { MicPrefs, Profile, RoomState, Session } from '../types';
 import type { DiscordUser } from '../App';
 import { toast } from '../lib/toast';
 import { cls, copyText, playerById, roomLink } from '../lib/util';
-import { Avatar, EmojiPicker, Modal, Spinner } from '../components/Bits';
+import { Avatar, EmojiPicker, Modal, Spinner, ThemeBar } from '../components/Bits';
 import { MicSettings } from '../components/MicSettings';
 import { Lobby } from '../components/Lobby';
 import { Recorder } from '../components/Recorder';
@@ -41,6 +41,7 @@ type Props = {
 export function Room(props: Props) {
   const { code, room, session, connected, profile, onProfile, mic, onMic, joinParty, leaveParty, navigate, discord, discordEnabled, onDiscordLogout } = props;
   const [showMic, setShowMic] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
 
   if (!room || room.code !== code || !session || session.code !== code) {
     if (session?.code === code) {
@@ -147,13 +148,19 @@ export function Room(props: Props) {
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowMic(true)} aria-label="Microphone settings">
             🎤
           </button>
-          <span className="me-chip" title={`${mePlayer.name}${isHost ? ' (host)' : ''}`}>
+          <button
+            type="button"
+            className="me-chip"
+            onClick={() => setShowProfile(true)}
+            title={`${mePlayer.name}${isHost ? ' (host)' : ''} — profile and appearance`}
+            aria-label="Profile and appearance"
+          >
             <Avatar emoji={mePlayer.emoji} color={mePlayer.color} src={mePlayer.avatarUrl} size={28} />
             <span className="me-name">
               {mePlayer.name}
               {isHost ? ' 👑' : ''}
             </span>
-          </span>
+          </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => void leave()}>
             Leave
           </button>
@@ -181,6 +188,45 @@ export function Room(props: Props) {
 
       <Modal open={showMic} title="Microphone settings" onClose={() => setShowMic(false)}>
         <MicSettings mic={mic} onMic={onMic} />
+      </Modal>
+
+      <Modal open={showProfile} title="Your stage identity" onClose={() => setShowProfile(false)}>
+        <div className="profile-form">
+          <div className="profile-preview">
+            <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={64} />
+            <div className="field">
+              <label htmlFor="room-profile-name">Stage name</label>
+              <input
+                id="room-profile-name"
+                value={profile.name}
+                maxLength={16}
+                placeholder="e.g. DJ McScreech"
+                onChange={(e) => onProfile({ ...profile, name: e.target.value.slice(0, 16) })}
+              />
+            </div>
+          </div>
+          <EmojiPicker value={profile.emoji} color={profile.color} onChange={(emoji) => onProfile({ ...profile, emoji })} onColor={(color) => onProfile({ ...profile, color })} />
+          <ThemeBar />
+          {discord ? (
+            <div className="discord-user">
+              <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={36} />
+              <div className="grow">
+                <strong>Discord: {discord.displayName}</strong>
+                <div className="small muted">Your server name and avatar are used while you are logged in.</div>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onDiscordLogout}>
+                Log out
+              </button>
+            </div>
+          ) : (
+            discordEnabled && (
+              <a className="btn btn-sm discord-login" href={`/api/auth/discord?next=${encodeURIComponent(`/r/${code}`)}`}>
+                Use your Discord name &amp; avatar
+              </a>
+            )
+          )}
+          <p className="small muted">Saved in this browser only. No account, no email, no tracking.</p>
+        </div>
       </Modal>
     </div>
   );

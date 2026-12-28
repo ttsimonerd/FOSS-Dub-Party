@@ -72,10 +72,22 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // The board and grid follow the active theme; the waveform colours do not.
+    const theme = { key: '', board: '#0d0f13', line: 'rgba(255,255,255,0.07)', soft: 'rgba(255,255,255,0.4)', text: 'rgba(255,255,255,0.55)' };
     let raf = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       const p = propsRef.current;
+      const themeKey = document.documentElement.dataset.theme || 'night';
+      if (theme.key !== themeKey) {
+        const cs = getComputedStyle(document.documentElement);
+        const pick = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+        theme.key = themeKey;
+        theme.board = pick('--frame', '#0d0f13');
+        theme.line = pick('--line', 'rgba(255,255,255,0.07)');
+        theme.soft = pick('--muted', 'rgba(255,255,255,0.4)');
+        theme.text = pick('--ink-2', 'rgba(255,255,255,0.55)');
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
 
@@ -130,14 +142,14 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
       }
 
       // ---------------------------------------------------- background frame
-      ctx.fillStyle = '#0d0f13';
+      ctx.fillStyle = theme.board;
       roundRect(ctx, 0.5, 0.5, W - 1, H - 1, 14);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.strokeStyle = theme.line;
       ctx.lineWidth = 1;
       ctx.stroke();
       // faint center line + band dividers
-      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.strokeStyle = theme.line;
       ctx.beginPath();
       ctx.moveTo(PAD_X, WAVE_MID);
       ctx.lineTo(BAND_RIGHT, WAVE_MID);
@@ -151,7 +163,7 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
       ctx.fillStyle = 'rgba(255,155,234,0.85)';
       ctx.textAlign = 'left';
       ctx.fillText('ORIGINAL', PAD_X, 4);
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillStyle = theme.soft;
       ctx.fillText('COPY THIS SHAPE', PAD_X + 62, 4);
       ctx.fillStyle = 'rgba(53,212,240,0.9)';
       ctx.textAlign = 'center';
@@ -159,7 +171,7 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
 
       const g = p.guide;
       if (!g) {
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fillStyle = theme.text;
         ctx.font = '600 13px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -168,7 +180,7 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
           W / 2,
           H / 2,
         );
-        drawMeter(ctx, meterRef.current, p.analyser != null);
+        drawMeter(ctx, meterRef.current, p.analyser != null, theme.line);
         drawPlayhead(ctx, leadin, recording, progress, dur);
         return;
       }
@@ -219,7 +231,7 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
       ctx.stroke();
       ctx.restore();
       if (!g.hasPitch) {
-        ctx.fillStyle = 'rgba(255,255,255,0.4)';
+        ctx.fillStyle = theme.soft;
         ctx.font = '600 10px Inter, system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'top';
@@ -307,11 +319,11 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
         }
       }
 
-      drawMeter(ctx, meterRef.current, p.analyser != null);
+      drawMeter(ctx, meterRef.current, p.analyser != null, theme.line);
       drawPlayhead(ctx, leadin, recording, progress, dur);
 
       if (p.phase === 'idle' && !compact) {
-        ctx.fillStyle = 'rgba(255,255,255,0.38)';
+        ctx.fillStyle = theme.soft;
         ctx.font = '600 10px Inter, system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
@@ -344,8 +356,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-function drawMeter(ctx: CanvasRenderingContext2D, level: number, live: boolean) {
-  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+function drawMeter(ctx: CanvasRenderingContext2D, level: number, live: boolean, track: string) {
+  ctx.fillStyle = track;
   roundRect(ctx, METER_X, WAVE_TOP, METER_W, PITCH_BOTTOM - WAVE_TOP, 7);
   ctx.fill();
   if (!live) return;
