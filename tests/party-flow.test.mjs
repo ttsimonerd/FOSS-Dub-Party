@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, Peer, uploadOwnTakes } from './helpers.mjs';
+import { startServer, Peer, uploadOwnTakes, sleep } from './helpers.mjs';
 
 test('two-player party: Versus cast, takes, premiere passes, voting, results, next round', async (t) => {
   const srv = await startServer();
@@ -355,4 +355,89 @@ test('solo run: one player voices every character and lands on results', async (
   await a.ok('room:nextRound');
   st = await a.waitFor((s) => s.phase === 'lobby', 'solo lobby again');
   assert.equal(st.takes.length, 0);
+});
+
+test('manual cast: unassigned players stay spectators and empty roles stay open', async (t) => {
+  const srv = await startServer();
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  const c = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    c.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready(), c.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern' });
+  const A = created.playerId;
+  const B = (await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' })).playerId;
+  const C = (await c.ok('room:join', { code: created.code, name: 'Cy', emoji: '🦉', color: '#c084fc' })).playerId;
+  await a.waitFor((s) => s.players.length === 3, 'three players');
+
+  // Host arranges the cast by hand: two actors on the two roles, the third player watches.
+  await a.ok('cast:clear');
+  await a.ok('cast:set', { characterId: 'thaldar', playerIds: [A] });
+  await a.ok('cast:set', { characterId: 'pip', playerIds: [B] });
+  let st = await a.waitFor((s) => s.cast.thaldar?.length === 1 && s.cast.pip?.length === 1, 'manual cast');
+  assert.equal(st.players.find((p) => p.id === C).isSpectator, true, 'Cy is a spectator in the lobby');
+
+  // Starting the round must not force Cy into the cast.
+  await a.ok('room:startRecording');
+  st = await a.waitFor((s) => s.phase === 'recording', 'recording phase');
+  assert.deepEqual(st.cast.thaldar, [A]);
+  assert.deepEqual(st.cast.pip, [B]);
+  assert.equal(st.players.find((p) => p.id === C).isSpectator, true, 'manual cast is kept when recording starts');
+  assert.ok(!st.candidates.includes(C), 'spectator is not a voting candidate');
+
+  const pipLine = st.clip.lines.findIndex((l) => l.characterId === 'pip');
+  const denied = await c.call('take:upload', { lineIndex: pipLine, mime: 'audio/webm', buffer: new Uint8Array(200), durationMs: 900, score: 50 });
+  assert.match(denied.error, /not voicing/);
+
+  await uploadOwnTakes(a, st, A);
+  await uploadOwnTakes(b, st, B);
+  await a.ok('player:done');
+  await b.ok('player:done');
+  st = await a.waitFor((s) => s.phase === 'premiere', 'premiere');
+  await a.ok('premiere:skip');
+  st = await a.waitFor((s) => s.phase === 'voting', 'voting');
+  await a.ok('vote:finish');
+  st = await a.waitFor((s) => s.phase === 'results', 'results');
+
+  // The next round keeps the host's cast as it is, with Cy still in the wings.
+  await a.ok('room:nextRound');
+  st = await a.waitFor((s) => s.phase === 'lobby', 'lobby again');
+  assert.deepEqual(st.cast.thaldar, [A]);
+  assert.deepEqual(st.cast.pip, [B]);
+  assert.equal(st.players.find((p) => p.id === C).isSpectator, true, 'spectator stays a spectator for round 2');
+});
+
+test('host kick: removed player is told, others are not', async (t) => {
+  const srv = await startServer();
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern' });
+  const B = (await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' })).playerId;
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+
+  const notYours = await b.call('room:kick', { playerId: created.playerId });
+  assert.match(notYours.error, /host/i);
+
+  await a.ok('room:kick', { playerId: B });
+  const deadline = Date.now() + 3000;
+  while (!b.kicked && Date.now() < deadline) await sleep(30);
+  assert.equal(b.kicked?.code, created.code, 'kicked player receives room:kicked');
+  assert.equal(a.kicked, undefined, 'host is not told they were kicked');
+  const st = await a.waitFor((s) => s.players.length === 1, 'ben removed from the lobby');
+  assert.equal(st.players[0].id, created.playerId);
+  const gone = await b.call('chat:send', { text: 'still here?' });
+  assert.match(gone.error, /not in a party/i);
 });

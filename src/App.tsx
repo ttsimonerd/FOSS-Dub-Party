@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MicPrefs, Profile, RoomState, Session } from './types';
 import { emit, socket } from './lib/socket';
 import { loadMicPrefs, loadProfile, loadSession, saveMicPrefs, saveProfile, saveSession } from './lib/util';
-import { toast } from './lib/toast';
+import { clearToasts, toast } from './lib/toast';
 import { Toaster } from './components/Bits';
 import { ReactionLayer } from './components/ReactionLayer';
 import { Home } from './pages/Home';
@@ -29,6 +29,7 @@ export function App() {
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const lastPhaseRef = useRef<{ code: string; phase: string } | null>(null);
   const profileRef = useRef(profile);
   profileRef.current = profile;
   const pathRef = useRef(path);
@@ -97,7 +98,22 @@ export function App() {
     const onDisconnect = () => setConnected(false);
     const onState = (s: RoomState) => {
       const sess = sessionRef.current;
-      if (sess && s.code === sess.code) setRoom(s);
+      if (!sess || s.code !== sess.code) return;
+      const last = lastPhaseRef.current;
+      // A new phase deserves a clean screen: clear leftover toasts so they never cover a fresh headline.
+      if (last && last.code === s.code && last.phase !== s.phase) clearToasts();
+      lastPhaseRef.current = { code: s.code, phase: s.phase };
+      setRoom(s);
+    };
+    const onKicked = ({ code }: { code?: string } = {}) => {
+      const sess = sessionRef.current;
+      if (!sess || (code && code !== sess.code)) return;
+      lastPhaseRef.current = null;
+      saveSession(null);
+      setSession(null);
+      setRoom(null);
+      toast('The host removed you from the party.', 'info');
+      navigate('/');
     };
     const onClosed = ({ reason }: { reason?: string }) => {
       if (!sessionRef.current) return;
@@ -117,6 +133,7 @@ export function App() {
     socket.on('room:state', onState);
     socket.on('room:closed', onClosed);
     socket.on('room:replaced', onReplaced);
+    socket.on('room:kicked', onKicked);
     if (socket.connected) {
       setConnected(true);
       void rejoin();
@@ -127,6 +144,7 @@ export function App() {
       socket.off('room:state', onState);
       socket.off('room:closed', onClosed);
       socket.off('room:replaced', onReplaced);
+      socket.off('room:kicked', onKicked);
     };
   }, [navigate, storeAck]);
 

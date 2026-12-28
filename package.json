@@ -15,7 +15,8 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.js",
     "test": "node --test tests/party-flow.test.mjs tests/clips-api.test.mjs",
-    "test:e2e": "node tests/e2e.mjs"
+    "test:e2e": "node tests/e2e.mjs",
+    "qa:capture": "node tests/qa-capture.mjs"
   },
   "dependencies": {
     "@fontsource/anton": "^6.0.1",

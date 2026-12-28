@@ -303,7 +303,6 @@ export function Lobby({ room, me, isHost }: Props) {
               <span className="small muted">{unassigned.length ? 'No role yet — spectators can cheer and vote.' : 'Everyone has a role!'}</span>
             </div>
             <div className="tray-players">
-              {unassigned.length === 0 && <span className="small muted">—</span>}
               {unassigned.map((p) => (
                 <div
                   key={p.id}
@@ -413,28 +412,32 @@ export function Lobby({ room, me, isHost }: Props) {
       <aside className="lobby-side">
         <section className="card invite-card">
           <span className="eyebrow">{room.isSolo ? 'Solo run' : 'Invite your friends'}</span>
-          <div className="invite-code" aria-label={`Party code ${room.code}`}>
-            {room.code.split('').map((ch, i) => (
-              <span key={i} className="code-letter">
-                {ch}
-              </span>
-            ))}
-          </div>
-          <div className="btn-row wrap">
-            <button type="button" className="btn btn-sm btn-cyan" onClick={() => void shareLink()}>
-              🔗 Copy invite link
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={async () => {
-                const ok = await copyText(room.code);
-                toast(ok ? `Code ${room.code} copied!` : 'Could not copy the code.', ok ? 'ok' : 'err');
-              }}
-            >
-              Copy code
-            </button>
-          </div>
+          {!room.isSolo && (
+            <>
+              <div className="invite-code" aria-label={`Party code ${room.code}`}>
+                {room.code.split('').map((ch, i) => (
+                  <span key={i} className="code-letter">
+                    {ch}
+                  </span>
+                ))}
+              </div>
+              <div className="btn-row wrap">
+                <button type="button" className="btn btn-sm btn-cyan" onClick={() => void shareLink()}>
+                  🔗 Copy invite link
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={async () => {
+                    const ok = await copyText(room.code);
+                    toast(ok ? `Code ${room.code} copied!` : 'Could not copy the code.', ok ? 'ok' : 'err');
+                  }}
+                >
+                  Copy code
+                </button>
+              </div>
+            </>
+          )}
           {room.isSolo ? (
             <p className="small muted">Solo run: you voice every role. Great for testing your mic and warming up.</p>
           ) : room.isPublic ? (
@@ -476,12 +479,14 @@ export function Lobby({ room, me, isHost }: Props) {
           </div>
         </section>
 
-        <section className="card">
-          <div className="card-head">
-            <h3>Lobby chat</h3>
-          </div>
-          <Chat room={room} compact />
-        </section>
+        {!room.isSolo && (
+          <section className="card">
+            <div className="card-head">
+              <h3>Lobby chat</h3>
+            </div>
+            <Chat room={room} compact />
+          </section>
+        )}
       </aside>
 
       <div className="start-bar">

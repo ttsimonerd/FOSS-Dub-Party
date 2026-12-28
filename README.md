@@ -74,6 +74,7 @@ Useful commands:
 | `npm start` | Runs the production server on `PORT` (default `3000`). |
 | `npm test` | Runs the server + game-flow test suites (Node test runner). |
 | `npm run test:e2e` | Optional browser end-to-end test with two players using your local Chrome + a fake microphone (see [Testing](#-testing)). |
+| `npm run qa:capture` | Optional visual QA pass: drives several scenarios (desktop + 390px phone) and saves screenshots to `/tmp/dubparty-qa` (set `QA_DIR` to change, `ONLY="<text>"` to run one scenario). |
 
 > **Microphone note:** browsers only allow microphone access on `localhost` or **HTTPS**. When you host Dub Party on a domain, put it behind HTTPS (Coolify, Caddy, Traefik, nginx + Let's Encrypt, etc.) or recording will be blocked by the browser.
 
@@ -218,7 +219,7 @@ Only upload videos you have the right to share. Keep it friendly.
 ## 🧪 Testing
 
 ```bash
-npm test          # 5 test suites: multiplayer round, In Turns, solo, clips API, uploads
+npm test          # 7 tests: multiplayer round, In Turns, solo, manual cast, host kick, clips API, uploads
 ```
 
 `npm test` spawns real server processes on free ports with temporary data folders and drives them with `socket.io-client`: it plays a complete two-player round (auto-cast, manual Versus cast, take upload/star/delete, Reaction Duel, two premiere passes, voting, tie results, Dub Score with the starred take, next round), an In Turns round (turn gating, retake limits) and a solo run, plus the clip API lifecycle and permission checks.

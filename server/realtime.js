@@ -476,9 +476,9 @@ export function registerRealtime({ io, clipStore, takes }) {
   function startRecording(room) {
     if (room.phase !== 'lobby') return { error: 'The party is not in the lobby.' };
     sanitizeCast(room);
-    // Keep the host's manual casting, but fill holes (or re-cast if it was automatic).
+    // Automatic casting is re-rolled for the round. A manual cast is kept exactly:
+    // empty roles stay open (silent lines) and unassigned players stay spectators.
     if (!room.castManual && !room.isSolo) autoCast(room);
-    else fillMissingCast(room);
     for (const cid of Object.keys(room.cast)) {
       room.cast[cid] = (room.cast[cid] || []).filter((pid) => room.players.get(pid)?.connected);
     }
@@ -721,7 +721,8 @@ export function registerRealtime({ io, clipStore, takes }) {
       room.cast[cid] = ids.filter((pid) => room.players.has(pid) && room.players.get(pid).connected);
     }
     sanitizeCast(room);
-    fillMissingCast(room);
+    // Only top up holes automatically when the cast was not arranged by hand.
+    if (!room.castManual) fillMissingCast(room);
     if (candidateIds(room).length === 0) autoCast(room);
     return { ok: true };
   }
@@ -966,6 +967,12 @@ export function registerRealtime({ io, clipStore, takes }) {
       if (room.phase !== 'lobby') return fail(cb, 'You can only remove players in the lobby.');
       const target = room.players.get(payload.playerId);
       if (!target || target.id === player.id) return fail(cb, 'You cannot remove that player.');
+      // Tell the removed player before their sockets leave the room.
+      for (const [sid, meta] of socketMeta) {
+        if (meta.code === room.code && meta.playerId === target.id) {
+          io.sockets.sockets.get(sid)?.emit('room:kicked', { code: room.code });
+        }
+      }
       removePlayer(room, target.id);
       ack(cb, { ok: true });
       broadcast(room);

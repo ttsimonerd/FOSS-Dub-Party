@@ -92,6 +92,10 @@ export class Peer {
     this.sock.on('room:replaced', () => {
       this.replaced = true;
     });
+    this.sock.on('room:kicked', ({ code } = {}) => {
+      this.kicked = { code };
+      this.notify();
+    });
   }
 
   notify() {
