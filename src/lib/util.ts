@@ -3,7 +3,7 @@ import type { MicPrefs, Profile, RoomState, Session, TakeMeta, Character, Line }
 export const AVATAR_EMOJIS = [
   '🙂', '😎', '🤠', '👽', '🤖', '🐸', '🦊', '🐼', '🦄', '👻', '🐙', '🦖',
   '🐧', '🍕', '🎭', '🌟', '👑', '🥑', '🦝', '🐰', '🧙', '🕺', '👵', '🐦',
-  '🦢', '🦈', '🐝', '🍩', '🐱', '🐶', '🎩', '🦖',
+  '🦢', '🦈', '🐝', '🍩', '🐱', '🐶', '🎩',
 ];
 
 export const AVATAR_COLORS = ['#ff6fb5', '#ffd23f', '#35d4f0', '#4ade80', '#c084fc', '#fb923c', '#f87171', '#60a5fa'];
@@ -26,15 +26,6 @@ export function formatTime(seconds: number): string {
 
 export function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
-}
-
-export function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
 }
 
 function readJSON<T>(key: string, fallback: T): T {
@@ -110,17 +101,8 @@ export function getOwnerToken(): string {
   return token;
 }
 
-export function localName(): string {
-  const p = loadProfile();
-  return p.name || '';
-}
-
 export function playerById(room: RoomState, id: string | null | undefined) {
   return room.players.find((p) => p.id === id) || null;
-}
-
-export function castLabel(room: RoomState, playerId: string): string {
-  return playerById(room, playerId)?.name || 'Someone';
 }
 
 /** Best take for a player's line: starred takes win, otherwise the newest. */

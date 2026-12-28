@@ -73,7 +73,7 @@ function clampInt(n, lo, hi, fallback) {
 }
 
 export function registerRealtime({ io, clipStore, takes }) {
-  /** @type {Map<string, any>} */
+  /** room code -> room state */
   const rooms = new Map();
   /** socket.id -> { code, playerId } */
   const socketMeta = new Map();
@@ -98,10 +98,8 @@ export function registerRealtime({ io, clipStore, takes }) {
   function clearGameTimers(room) {
     for (const t of room.gameTimers) clearTimeout(t);
     room.gameTimers.clear();
-    if (room.miniTimers) {
-      for (const t of room.miniTimers) clearTimeout(t);
-      room.miniTimers.clear();
-    }
+    for (const t of room.miniTimers) clearTimeout(t);
+    room.miniTimers.clear();
   }
 
   function gameTimer(room, fn, ms) {
@@ -146,6 +144,28 @@ export function registerRealtime({ io, clipStore, takes }) {
 
   function broadcast(room) {
     io.to(room.code).emit('room:state', serializeRoom(room));
+  }
+
+  function scheduleHostMigration(room, player) {
+    maintTimer(
+      room,
+      () => {
+        if (room.players.get(player.id)?.connected) return;
+        const next = [...room.players.values()]
+          .filter((p) => p.connected)
+          .sort((a, b) => a.joinedAt - b.joinedAt)[0];
+        if (next) {
+          room.hostId = next.id;
+          broadcast(room);
+        }
+      },
+      HOST_MIGRATE_MS,
+    );
+  }
+
+  function scheduleEmptyRoomCleanup(room) {
+    const anyConnected = [...room.players.values()].some((p) => p.connected);
+    if (!anyConnected) maintTimer(room, () => destroyRoom(room, 'everyone left'), EMPTY_ROOM_TTL_MS);
   }
 
   function candidateIds(room) {
@@ -225,9 +245,7 @@ export function registerRealtime({ io, clipStore, takes }) {
     const assigned = new Set(Object.values(room.cast).flat());
     const free = [...room.players.values()].filter((p) => p.connected !== false && !assigned.has(p.id)).map((p) => p.id);
     for (const c of chars) {
-      const ids = room.cast[c.id] || [];
-      const hasLine = room.clip.lines.some((l) => l.characterId === c.id);
-      if (!hasLine || ids.length > 0 || !free.length) continue;
+      if ((room.cast[c.id] || []).length > 0 || !free.length) continue;
       room.cast[c.id] = [free.shift()];
     }
   }
@@ -661,9 +679,8 @@ export function registerRealtime({ io, clipStore, takes }) {
     for (const pid of candidates) {
       let sum = 0;
       let n = 0;
-      for (const line of clip.lines) {
+      for (const [idx, line] of clip.lines.entries()) {
         if (!(room.cast[line.characterId] || []).includes(pid)) continue;
-        const idx = clip.lines.indexOf(line);
         const take = chosen.get(`${pid}:${idx}`);
         if (take) {
           sum += take.score;
@@ -715,7 +732,7 @@ export function registerRealtime({ io, clipStore, takes }) {
     clearRound(room, { keepCast: false });
     room.lastRoles = lastRoles;
     room.phase = 'lobby';
-    // Keep the same cast for the next round; fill any role whose actor left.
+    // Bring the previous cast back, minus players who left.
     room.cast = {};
     for (const [cid, ids] of Object.entries(lastRoles)) {
       room.cast[cid] = ids.filter((pid) => room.players.has(pid) && room.players.get(pid).connected);
@@ -748,8 +765,6 @@ export function registerRealtime({ io, clipStore, takes }) {
     if (!clip) return { error: 'That clip does not exist anymore.' };
     room.clip = clip;
     sanitizeCast(room);
-    if (!room.lastRoles && candidateIds(room).length === 0) autoCast(room);
-    // Keep auto-casting sensible after a clip change: characters with no actor get filled.
     if (candidateIds(room).length === 0) autoCast(room);
     return { ok: true };
   }
@@ -769,16 +784,16 @@ export function registerRealtime({ io, clipStore, takes }) {
     broadcast(room);
     const delay = 1400 + crypto.randomInt(2800);
     const t = setTimeout(() => {
-      room.miniTimers?.delete(t);
+      room.miniTimers.delete(t);
       if (room.phase !== 'recording' || room.mini.round !== round || room.mini.state !== 'waiting') return;
       room.mini.state = 'go';
       room.mini.goAt = Date.now();
       broadcast(room);
       const t2 = setTimeout(() => {
-        room.miniTimers?.delete(t2);
+        room.miniTimers.delete(t2);
         if (room.mini.round === round) finishMini(room);
       }, 4500);
-      room.miniTimers?.add(t2);
+      room.miniTimers.add(t2);
     }, delay);
     room.miniTimers.add(t);
   }
@@ -1289,22 +1304,7 @@ export function registerRealtime({ io, clipStore, takes }) {
           DISCONNECT_REMOVE_LOBBY_MS,
         );
       }
-      if (room.hostId === player.id) {
-        maintTimer(
-          room,
-          () => {
-            if (room.players.get(player.id)?.connected) return;
-            const next = [...room.players.values()]
-              .filter((p) => p.connected)
-              .sort((a, b) => a.joinedAt - b.joinedAt)[0];
-            if (next) {
-              room.hostId = next.id;
-              broadcast(room);
-            }
-          },
-          HOST_MIGRATE_MS,
-        );
-      }
+      if (room.hostId === player.id) scheduleHostMigration(room, player);
       if (room.phase === 'recording' && room.settings.inTurns && room.turnPlayerId === player.id) {
         maintTimer(
           room,
@@ -1317,10 +1317,7 @@ export function registerRealtime({ io, clipStore, takes }) {
           10_000,
         );
       }
-      const anyConnected = [...room.players.values()].some((p) => p.connected);
-      if (!anyConnected) {
-        maintTimer(room, () => destroyRoom(room, 'everyone left'), EMPTY_ROOM_TTL_MS);
-      }
+      scheduleEmptyRoomCleanup(room);
       broadcast(room);
     });
   });
@@ -1359,48 +1356,21 @@ export function registerRealtime({ io, clipStore, takes }) {
     if (!room || !player) return;
     socket.leave(room.code);
 
-    if (room.phase === 'lobby') {
-      if (explicit) {
-        removePlayer(room, player.id);
-        if (rooms.has(room.code)) broadcast(room);
-        return;
-      }
+    if (explicit && room.phase === 'lobby') {
+      removePlayer(room, player.id);
+      if (rooms.has(room.code)) broadcast(room);
+      return;
     }
     // Outside the lobby (or without an explicit leave) the seat stays so cast,
     // takes and results remain intact; the player can rejoin with their token.
-    let stillConnected = false;
-    for (const m of socketMeta.values()) {
-      if (m.code === room.code && m.playerId === player.id) stillConnected = true;
-    }
+    const stillConnected = [...socketMeta.values()].some((m) => m.code === room.code && m.playerId === player.id);
     if (!stillConnected) {
       player.connected = false;
       player.disconnectedAt = Date.now();
-      if (room.phase === 'lobby' && explicit) {
-        removePlayer(room, player.id);
-      }
-      if (room.hostId === player.id) {
-        maintTimer(
-          room,
-          () => {
-            if (room.players.get(player.id)?.connected) return;
-            const next = [...room.players.values()]
-              .filter((p) => p.connected)
-              .sort((a, b) => a.joinedAt - b.joinedAt)[0];
-            if (next) {
-              room.hostId = next.id;
-              broadcast(room);
-            }
-          },
-          HOST_MIGRATE_MS,
-        );
-      }
-      const anyConnected = [...room.players.values()].some((p) => p.connected);
-      if (!anyConnected) maintTimer(room, () => destroyRoom(room, 'everyone left'), EMPTY_ROOM_TTL_MS);
+      if (room.hostId === player.id) scheduleHostMigration(room, player);
+      scheduleEmptyRoomCleanup(room);
     }
-    if (rooms.has(room.code)) {
-      if (room.hostId === player.id && room.phase === 'lobby' && explicit) broadcast(room);
-      else broadcast(room);
-    }
+    if (rooms.has(room.code)) broadcast(room);
   }
 
   // ------------------------------------------------ public room discovery

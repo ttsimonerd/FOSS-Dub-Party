@@ -10,7 +10,7 @@ export function onToast(fn: (item: ToastItem) => void): () => void {
   return () => listeners.delete(fn);
 }
 
-export function dismissToast(id: number) {
+function dismissToast(id: number) {
   const timer = timers.get(id);
   if (timer !== undefined) {
     window.clearTimeout(timer);

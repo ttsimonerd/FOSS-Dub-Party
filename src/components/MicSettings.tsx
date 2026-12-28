@@ -4,6 +4,12 @@ import { acquireMic, listMics, micErrorMessage, readRms, type MicSession } from 
 
 type Props = { mic: MicPrefs; onMic: (m: MicPrefs) => void };
 
+const NOISE_MODES: Array<[MicPrefs['noise'], string, string]> = [
+  ['off', 'Off', 'Raw microphone'],
+  ['standard', 'Standard', 'Browser noise + echo suppression'],
+  ['strong', 'Strong', 'Extra filters for noisy rooms'],
+];
+
 /** Microphone preferences: device, noise cleanup, and latency nudge. Stored locally per browser. */
 export function MicSettings({ mic, onMic }: Props) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -79,13 +85,7 @@ export function MicSettings({ mic, onMic }: Props) {
       <div className="field">
         <span className="field-label">Noise cleanup</span>
         <div className="segmented" role="group" aria-label="Noise cleanup">
-          {(
-            [
-              ['off', 'Off', 'Raw microphone'],
-              ['standard', 'Standard', 'Browser noise + echo suppression'],
-              ['strong', 'Strong', 'Extra filters for noisy rooms'],
-            ] as Array<[MicPrefs['noise'], string, string]>
-          ).map(([value, label, hint]) => (
+          {NOISE_MODES.map(([value, label, hint]) => (
             <button
               key={value}
               type="button"

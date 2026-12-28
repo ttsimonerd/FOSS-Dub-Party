@@ -13,6 +13,3 @@ export function scoreLine(onsetSec: number | null, endSec: number | null, lineDu
   const raw = 0.5 * (1 - onsetPenalty) + 0.4 * (1 - endPenalty) + 0.1 * (1 - coverPenalty);
   return Math.round(Math.max(0, Math.min(1, raw)) * 100);
 }
-
-export const SCORE_HINT =
-  'Dub Score only measures timing — did your voice start on cue and end near the end of the line. Acting quality is for the room to vote on.';

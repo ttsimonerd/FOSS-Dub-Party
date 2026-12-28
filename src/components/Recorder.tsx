@@ -65,7 +65,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     if (activeLine != null && myLines.some((l) => l.lineIndex === activeLine)) return;
     const missing = myLines.find((l) => !room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex));
     setActiveLine((missing ?? myLines[0]).lineIndex);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Only re-pick when the line set or clip changes; take updates must not reset the tab.
   }, [myLines.length, room.clip.id]);
 
   // Keep the stage parked on the active line while idle.

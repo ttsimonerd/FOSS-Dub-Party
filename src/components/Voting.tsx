@@ -23,13 +23,13 @@ export function Voting({ room, me, isHost }: Props) {
     tick();
     const t = window.setInterval(tick, 500);
     return () => window.clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Resync the countdown only when the server moves the end time.
   }, [voting.endsAt]);
 
   const eligible = room.players.filter((p) => p.connected);
-  const candidates = room.candidates.map((id) => playerById(room, id)).filter(Boolean);
+  const candidates = room.candidates.map((id) => playerById(room, id)).filter((p) => p !== null);
   const votedBest = eligible.filter((p) => voting.votedBest.includes(p.id)).length;
-  const canSelfVote = candidates.filter((c) => c!.id !== me).length === 0;
+  const canSelfVote = candidates.filter((c) => c.id !== me).length === 0;
 
   const roleNames = useMemo(() => {
     const map: Record<string, string[]> = {};
@@ -161,24 +161,24 @@ export function Voting({ room, me, isHost }: Props) {
         </div>
         <div className="vote-grid">
           {candidates.map((p) => {
-            const isMe = p!.id === me;
+            const isMe = p.id === me;
             const blocked = isMe && !canSelfVote;
-            const picked = myBest === p!.id;
+            const picked = myBest === p.id;
             return (
               <button
-                key={p!.id}
+                key={p.id}
                 type="button"
                 className={cls('vote-card', picked && 'is-picked', blocked && 'is-blocked')}
-                onClick={() => void voteBest(p!.id)}
+                onClick={() => void voteBest(p.id)}
                 disabled={busy || blocked}
                 aria-pressed={picked}
               >
-                <Avatar emoji={p!.emoji} color={p!.color} size={62} dim={!p!.connected} ring={picked} />
+                <Avatar emoji={p.emoji} color={p.color} size={62} dim={!p.connected} ring={picked} />
                 <span className="vote-name">
-                  {p!.name}
+                  {p.name}
                   {isMe ? ' (you)' : ''}
                 </span>
-                <span className="small muted vote-roles">{(roleNames[p!.id] || []).join(' · ')}</span>
+                <span className="small muted vote-roles">{(roleNames[p.id] || []).join(' · ')}</span>
                 <span className={cls('vs-pick-tag', picked && 'is-picked')}>
                   {blocked ? 'That is you — pick a friend' : picked ? '★ Your pick' : 'Vote Best Voice'}
                 </span>

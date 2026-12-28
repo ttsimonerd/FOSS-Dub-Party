@@ -43,11 +43,11 @@ export function GreenRoom({ room, me, isHost }: Props) {
     () =>
       room.candidates
         .map((pid) => playerById(room, pid))
-        .filter(Boolean)
+        .filter((p) => p !== null)
         .map((p) => {
-          const lines = linesForPlayer(room, p!.id);
-          const recorded = lines.filter((l) => room.takes.some((t) => t.playerId === p!.id && t.lineIndex === l.lineIndex)).length;
-          return { player: p!, total: lines.length, recorded, done: p!.done };
+          const lines = linesForPlayer(room, p.id);
+          const recorded = lines.filter((l) => room.takes.some((t) => t.playerId === p.id && t.lineIndex === l.lineIndex)).length;
+          return { player: p, total: lines.length, recorded, done: p.done };
         }),
     [room],
   );

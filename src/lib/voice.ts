@@ -8,10 +8,7 @@
 let audioCtx: AudioContext | null = null;
 
 export function getAudioCtx(): AudioContext {
-  if (!audioCtx) {
-    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    audioCtx = new Ctor();
-  }
+  if (!audioCtx) audioCtx = new AudioContext();
   return audioCtx;
 }
 

@@ -16,7 +16,7 @@ export function Results({ room, me, isHost }: Props) {
   const [nextBusy, setNextBusy] = useState(false);
   useReactionKeys(true);
 
-  const candidates = room.candidates.map((id) => playerById(room, id)).filter((p) => p !== null && p !== undefined);
+  const candidates = room.candidates.map((id) => playerById(room, id)).filter((p) => p !== null);
   const scores = [...res.dubScores].sort((a, b) => b.score - a.score || b.takesCounted - a.takesCounted);
 
   const download = async (passIndex: number, label: string) => {
@@ -42,7 +42,7 @@ export function Results({ room, me, isHost }: Props) {
     if (!ok) return;
   };
 
-  const bestWinners = res.bestVoice.map((id) => playerById(room, id)).filter(Boolean);
+  const bestWinners = res.bestVoice.map((id) => playerById(room, id)).filter((p) => p !== null);
   const winnerLabel =
     bestWinners.length === 0 ? 'No Best Voice votes' : bestWinners.length === 1 ? 'Best Voice' : 'Best Voice (tie)';
 
@@ -51,7 +51,7 @@ export function Results({ room, me, isHost }: Props) {
       <section className="results-hero">
         <span className="eyebrow">🎉 That's a wrap</span>
         <h2>
-          {res.solo ? 'Solo dub complete!' : bestWinners.length ? `${bestWinners.map((p) => p!.name).join(' & ')} ${bestWinners.length > 1 ? 'share' : 'takes'} Best Voice!` : 'The dub is in the can!'}
+          {res.solo ? 'Solo dub complete!' : bestWinners.length ? `${bestWinners.map((p) => p.name).join(' & ')} ${bestWinners.length > 1 ? 'share' : 'takes'} Best Voice!` : 'The dub is in the can!'}
         </h2>
         <p className="muted">
           {clip.emoji} {clip.title} · {clip.lines.length} {plural(clip.lines.length, 'line')} · {candidates.length} {plural(candidates.length, 'actor')}
@@ -71,10 +71,10 @@ export function Results({ room, me, isHost }: Props) {
           {bestWinners.length > 0 && (
             <div className="winner-row">
               {bestWinners.map((p) => (
-                <div key={p!.id} className="winner-card">
+                <div key={p.id} className="winner-card">
                   <span className="winner-crown">👑</span>
-                  <Avatar emoji={p!.emoji} color={p!.color} size={64} ring />
-                  <strong>{p!.name}</strong>
+                  <Avatar emoji={p.emoji} color={p.color} size={64} ring />
+                  <strong>{p.name}</strong>
                   <span className="small muted">
                     {res.maxVotes} {plural(res.maxVotes, 'vote')}
                   </span>
@@ -84,16 +84,16 @@ export function Results({ room, me, isHost }: Props) {
           )}
           <div className="tally-list">
             {candidates.map((p) => {
-              const votes = res.tally[p!.id] || 0;
+              const votes = res.tally[p.id] || 0;
               return (
-                <div key={p!.id} className="tally-row">
-                  <Avatar emoji={p!.emoji} color={p!.color} size={26} />
+                <div key={p.id} className="tally-row">
+                  <Avatar emoji={p.emoji} color={p.color} size={26} />
                   <span className="tally-name">
-                    {p!.name}
-                    {p!.id === me ? ' (you)' : ''}
+                    {p.name}
+                    {p.id === me ? ' (you)' : ''}
                   </span>
                   <div className="tally-bar">
-                    <Progress value={res.maxVotes ? votes / res.maxVotes : 0} label={`${p!.name} votes`} />
+                    <Progress value={res.maxVotes ? votes / res.maxVotes : 0} label={`${p.name} votes`} />
                   </div>
                   <span className="mono small tally-num">{votes}</span>
                 </div>

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { Clip, MicPrefs, Profile, PublicRoom } from '../types';
 import builtinRaw from '../../shared/clips.json';
 import { emit } from '../lib/socket';
+import { toast } from '../lib/toast';
 import { cls, formatTime, plural } from '../lib/util';
 import { Avatar, EmojiPicker, Modal } from '../components/Bits';
 import { Stage } from '../components/Stage';
 import { MicSettings } from '../components/MicSettings';
 
-const BUILTIN = (builtinRaw as unknown as Clip[]).map((c) => ({ ...c, builtin: true }));
+const BUILTIN: Clip[] = (builtinRaw as Array<Omit<Clip, 'builtin'>>).map((c) => ({ ...c, builtin: true }));
 
 type Props = {
   profile: Profile;
@@ -82,7 +83,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
     if (!profile.name.trim()) {
       nameRef.current?.focus();
       nameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      import('../lib/toast').then(({ toast }) => toast('Pick a stage name first so friends know who is talking.', 'err'));
+      toast('Pick a stage name first so friends know who is talking.', 'err');
       return;
     }
     setBusy(key);
@@ -94,7 +95,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
     e.preventDefault();
     const clean = code.trim().toUpperCase();
     if (clean.length !== 4) {
-      import('../lib/toast').then(({ toast }) => toast('Party codes are 4 letters, like WXYZ.', 'err'));
+      toast('Party codes are 4 letters, like WXYZ.', 'err');
       return;
     }
     void run('join', () => joinParty(clean));

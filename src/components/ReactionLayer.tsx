@@ -6,6 +6,8 @@ type FloatItem = { id: string; emoji: string; name: string; x: number; drift: nu
 
 type ReactionEvent = { id: string; emoji: string; playerId: string; name: string; ts: number };
 
+const KEY_EMOJIS = ['😂', '😱', '🔥', '👏', '💀'];
+
 /** Floating emoji reactions broadcast from the server (premiere, voting, results). */
 export function ReactionLayer() {
   const [items, setItems] = useState<FloatItem[]>([]);
@@ -61,13 +63,12 @@ export function ReactionLayer() {
 export function useReactionKeys(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
-    const emojis = ['😂', '😱', '🔥', '👏', '💀'];
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       const n = Number(e.key);
-      if (n >= 1 && n <= 5) socket.emit('reaction:send', { emoji: emojis[n - 1] }, () => undefined);
+      if (n >= 1 && n <= 5) socket.emit('reaction:send', { emoji: KEY_EMOJIS[n - 1] }, () => undefined);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -75,10 +76,9 @@ export function useReactionKeys(enabled = true) {
 }
 
 export function ReactionBar({ showKeys, disabled }: { showKeys?: boolean; disabled?: boolean }) {
-  const emojis = ['😂', '😱', '🔥', '👏', '💀'];
   return (
     <div className="reaction-bar" role="group" aria-label="Send a reaction">
-      {emojis.map((e, i) => (
+      {KEY_EMOJIS.map((e, i) => (
         <button
           key={e}
           type="button"

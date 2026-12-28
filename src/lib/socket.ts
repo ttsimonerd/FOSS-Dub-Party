@@ -11,20 +11,23 @@ export const socket: Socket = io({
  * Emit with an ack and a timeout. Always resolves to an object; transport
  * failures come back as { error } so callers can show a toast.
  */
-export function emit<T = Record<string, unknown>>(event: string, payload: unknown = {}): Promise<T & { error?: string }> {
+type Reply<T> = T & { error?: string };
+
+const TIMEOUT_ERROR = 'The server did not answer in time. Check your connection.';
+
+export function emit<T = Record<string, unknown>>(event: string, payload: unknown = {}): Promise<Reply<T>> {
   return new Promise((resolve) => {
     let settled = false;
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve({ error: 'The server did not answer in time. Check your connection.' } as T & { error?: string });
-    }, 15_000);
-    socket.timeout(12_000).emit(event, payload, (err: Error | null, res: T & { error?: string }) => {
+    const finish = (res: Reply<T>) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      if (err) resolve({ error: 'The server did not answer in time. Check your connection.' } as T & { error?: string });
-      else resolve(res ?? ({ error: 'Empty reply from server.' } as T & { error?: string }));
+      resolve(res);
+    };
+    const timer = window.setTimeout(() => finish({ error: TIMEOUT_ERROR } as Reply<T>), 15_000);
+    socket.timeout(12_000).emit(event, payload, (err: Error | null, res: Reply<T>) => {
+      if (err) finish({ error: TIMEOUT_ERROR } as Reply<T>);
+      else finish(res ?? ({ error: 'Empty reply from server.' } as Reply<T>));
     });
   });
 }

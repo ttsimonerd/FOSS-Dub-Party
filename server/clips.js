@@ -80,11 +80,8 @@ export function createClipStore(dataDir) {
       return { error: `Add between 1 and ${MAX_CHARACTERS} characters.` };
     }
     const characters = [];
-    const seenChars = new Set();
     for (const [i, raw] of input.characters.entries()) {
       const id = `c${i + 1}`;
-      if (seenChars.has(id)) continue;
-      seenChars.add(id);
       const name = String(raw?.name || '').trim().slice(0, 24) || `Character ${i + 1}`;
       const emoji = sanitizeEmoji(raw?.emoji) || '🙂';
       const color = /^#[0-9a-f]{6}$/i.test(raw?.color || '') ? raw.color : '#ffd23f';

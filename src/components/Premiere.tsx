@@ -108,7 +108,7 @@ export function Premiere({ room, me, isHost }: Props) {
       const v = videoRef.current;
       if (v) v.pause();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Restart the whole playback pipeline when the pass or its start time changes.
   }, [passKey]);
 
   const activeIndex = useMemo(() => {

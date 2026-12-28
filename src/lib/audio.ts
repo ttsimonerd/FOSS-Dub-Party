@@ -440,9 +440,7 @@ export async function renderDubWav(room: RoomState, passIndex: number): Promise<
   const { prepared } = await preparePass(room, passIndex);
   const sampleRate = getAudioCtx().sampleRate;
   const duration = Math.max(0.5, room.clip.duration + 0.4);
-  const OfflineCtor =
-    window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
-  const offline = new OfflineCtor(1, Math.ceil(duration * sampleRate), sampleRate);
+  const offline = new OfflineAudioContext(1, Math.ceil(duration * sampleRate), sampleRate);
   schedulePrepared(offline, prepared, 0, { autoLevel: room.settings.autoLevel });
   const rendered = await offline.startRendering();
   return encodeWav(rendered);

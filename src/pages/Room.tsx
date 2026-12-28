@@ -11,6 +11,14 @@ import { Premiere } from '../components/Premiere';
 import { Voting } from '../components/Voting';
 import { Results } from '../components/Results';
 
+const PHASE_STEP = {
+  lobby: 'Lobby',
+  recording: 'Record',
+  premiere: 'Premiere',
+  voting: 'Vote',
+  results: 'Results',
+} as const;
+
 type Props = {
   code: string;
   room: RoomState | null;
@@ -69,7 +77,7 @@ export function Room(props: Props) {
 
   const isHost = room.hostId === me;
   const steps = room.isSolo ? ['Lobby', 'Record', 'Premiere', 'Results'] : ['Lobby', 'Record', 'Premiere', 'Vote', 'Results'];
-  const stepKey = room.isSolo && room.phase === 'voting' ? 'Results' : ({ lobby: 'Lobby', recording: 'Record', premiere: 'Premiere', voting: 'Vote', results: 'Results' } as const)[room.phase];
+  const stepKey = PHASE_STEP[room.phase];
   const stepIndex = steps.indexOf(stepKey);
 
   const inRecorder =
