@@ -259,6 +259,14 @@ Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; fo
 Turn a raw video into a ready-to-use Dub Party clip package on your own computer:
 
 ```bash
+npm run pack
+```
+
+In a terminal, `npm run pack` starts a **wizard**: it lists the videos it finds, then asks simple questions — local AI or cloud, the WhisperX model, the chat model, whole clip or best part or your own start/end, output folder, and whether to copy into `clips/` — and shows a summary before it starts. Press Enter to accept a default. You can also run the wizard with a video or anywhere: `npm run pack -- --wizard`.
+
+Prefer flags or scripts? Pass the video and options directly:
+
+```bash
 npm run pack -- path/to/video.mp4
 ```
 
@@ -301,7 +309,7 @@ npm run pack -- video.mp4 --local --clips clips
 npm run pack -- --check
 ```
 
-Run `npm run pack -- --help` for all options (`--local`, `--stt`, `--whisper-model`, `--diarize`, `--no-diarize`, `--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`, `--check`).
+Run `npm run pack -- --help` for all options (`--wizard` / `-w`, `--local`, `--stt`, `--whisper-model`, `--diarize`, `--no-diarize`, `--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`, `--check`). The wizard and the flags call the same packer and produce the same files.
 
 **Setup (cloud):**
 - Install `ffmpeg` (it includes `ffprobe`), or set `FFMPEG_PATH` / `FFPROBE_PATH`.

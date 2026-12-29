@@ -21,7 +21,7 @@ import {
   wordsFromDeepgram,
   wordsFromWhisperX,
 } from '../tools/pack-lib.mjs';
-import { parseArgs, resolveConfig } from '../tools/pack-clip.mjs';
+import { findVideoChoices, parseArgs, resolveConfig } from '../tools/pack-clip.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'pack-clip.mjs');
@@ -67,13 +67,15 @@ function deepgramReply() {
 }
 
 /** Run the CLI without blocking this process (the mock AI server lives here too). */
-function runCli(args, env) {
+function runCli(args, env, stdinText) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI, ...args], { env, cwd: ROOT });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
+    child.stdin.on('error', () => {});
+    if (stdinText !== undefined) child.stdin.end(stdinText);
     const timer = setTimeout(() => {
       try {
         child.kill('SIGKILL');
@@ -274,6 +276,17 @@ test('resolveConfig picks local AI with --local and respects env overrides', () 
   assert.equal(noLlm.llm, null);
 });
 
+test('findVideoChoices lists video files in a folder', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-videos-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'b-scene.MP4'), 'x');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'x');
+  fs.writeFileSync(path.join(dir, 'a-clip.mkv'), 'x');
+  fs.mkdirSync(path.join(dir, 'sub.mp4'));
+  assert.deepEqual(findVideoChoices([dir]), [path.join(dir, 'a-clip.mkv'), path.join(dir, 'b-scene.MP4')]);
+  assert.deepEqual(findVideoChoices([path.join(dir, 'missing')]), []);
+});
+
 test('toTimedLines shifts to the cut, pads, removes overlaps and drops lines outside', () => {
   const lines = [
     { speaker: 0, start: 1, end: 2, text: 'one' },
@@ -386,6 +399,9 @@ test('parseArgs validates options', () => {
   assert.equal(opts.name, 'my-clip');
   assert.equal(opts.noLlm, true);
   assert.equal(opts.out, 'packed');
+  const wizard = parseArgs(['--wizard']);
+  assert.equal(wizard.wizard, true);
+  assert.equal(parseArgs(['-w']).wizard, true);
   const local = parseArgs(['video.mp4', '--local', '--stt', 'WHISPERX', '--whisper-model', 'large-v3', '--no-diarize', '--check']);
   assert.equal(local.local, true);
   assert.equal(local.stt, 'whisperx');
@@ -808,4 +824,51 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   assert.ok(!args2.includes('--diarize'));
   assert.match(run2.stdout, /Speaker separation is off/);
   assert.equal(requests.chat, 2, '--no-llm must not call the LLM');
+
+  // Wizard mode: same result through step-by-step questions (piped answers).
+  fs.rmSync(argsFile, { force: true });
+  requests.chat = 0;
+  requests.listen = 0;
+  requests.auth.length = 0;
+  requests.bodies.length = 0;
+  const wizardOut = path.join(work, 'wizard-out');
+  const wizardClips = path.join(work, 'wizard-clips');
+  const answers = [
+    input, // video path (or list number)
+    '1', // local AI
+    'small', // Whisper model
+    'y', // use Ollama
+    '2', // let AI pick the best part
+    '12', // target length
+    wizardOut, // output folder
+    'y', // copy into clips folder
+    wizardClips, // clips folder
+    'y', // start packing
+  ];
+  const wiz = await runCli(['--wizard'], env, `${answers.join('\n')}\n`);
+  assert.equal(wiz.status, 0, `wizard failed:\n${wiz.stdout}\n${wiz.stderr}`);
+  assert.match(wiz.stdout, /Dub Party Clip Packer — wizard/);
+  assert.match(wiz.stdout, /Ready to pack:/);
+  assert.match(wiz.stdout, /local WhisperX \(small\)/);
+  assert.match(wiz.stdout, /Ollama \(qwen2\.5:7b\)/);
+  assert.match(wiz.stdout, /Done! "Local Sandwich"/);
+  assert.equal(requests.listen, 0);
+  assert.equal(requests.chat, 2);
+  assert.deepEqual(requests.auth, [null, null]);
+  const wizArgs = JSON.parse(fs.readFileSync(argsFile, 'utf8')).args;
+  assert.equal(wizArgs[wizArgs.indexOf('--model') + 1], 'small');
+  assert.ok(wizArgs.includes('--diarize'));
+  assert.ok(fs.existsSync(path.join(wizardOut, 'local-sandwich', 'local-sandwich.mp4')));
+  assert.ok(fs.existsSync(path.join(wizardOut, 'local-sandwich.zip')));
+  assert.ok(fs.existsSync(path.join(wizardClips, 'local-sandwich.mp4')));
+  assert.ok(fs.existsSync(path.join(wizardClips, 'local-sandwich.json')));
+  const wizScript = JSON.parse(fs.readFileSync(path.join(wizardOut, 'local-sandwich', 'local-sandwich.json'), 'utf8'));
+  assert.equal(wizScript.title, 'Local Sandwich');
+  assert.deepEqual(wizScript.characters.map((c) => c.name), ['Gina', 'Gus']);
+  assert.ok(wizScript.duration > 2.7 && wizScript.duration < 3.4, `wizard duration ${wizScript.duration}`);
+
+  // Wizard stops cleanly when the input ends early.
+  const cancel = await runCli(['--wizard'], env, '');
+  assert.equal(cancel.status, 0, `cancel failed:\n${cancel.stdout}\n${cancel.stderr}`);
+  assert.match(cancel.stdout, /Wizard cancelled/);
 });

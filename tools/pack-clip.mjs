@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Dub Party Clip Packer — turn a raw video into a ready-to-use clip package.
 //
+//   npm run pack                                   (wizard in a terminal)
+//   npm run pack -- --wizard                      (wizard, any terminal)
 //   npm run pack -- video.mp4 [--cut] [--clips clips] ...
 //
-// It extracts the audio, transcribes it with speaker separation (Deepgram),
+// It extracts the audio, transcribes it with speaker separation (Deepgram or WhisperX),
 // optionally asks an LLM to pick the best moment and write the clip metadata,
 // then cuts a clean H.264/AAC MP4 and writes the script JSON next to it in a ZIP.
 import fs from 'node:fs';
@@ -64,10 +66,12 @@ Turn a raw video into a ready-to-use Dub Party clip package:
   <name>.mp4 (H.264 + AAC, loudness normalised) + <name>.json (script), zipped together.
 
 Usage:
+  npm run pack -- --wizard            (guided questions; also starts with no video in a terminal)
   npm run pack -- <video> [options]
   npm run pack -- --check              (show which AI backends are ready)
 
 Options:
+  --wizard, -w          Ask step by step: video, local/cloud AI, cut, folders. Then pack.
   --local               Use local AI: WhisperX for speech, local Ollama for the LLM
   --cut                 Let AI pick the best part, even if the video is under 2:30
   --length <seconds>    Target length for the picked part (10–150, default 90)
@@ -115,6 +119,7 @@ export function parseArgs(argv) {
     diarize: false,
     noDiarize: false,
     check: false,
+    wizard: false,
     lang: 'en',
     model: undefined,
     help: false,
@@ -146,6 +151,7 @@ export function parseArgs(argv) {
     else if (arg === '--diarize') opts.diarize = true;
     else if (arg === '--no-diarize') opts.noDiarize = true;
     else if (arg === '--check') opts.check = true;
+    else if (arg === '--wizard' || arg === '-w') opts.wizard = true;
     else if (arg === '--out') opts.out = val();
     else if (arg === '--clips') opts.clips = val();
     else if (arg === '--name') opts.name = val();
@@ -1076,7 +1082,318 @@ export async function packClip(opts) {
   }
 }
 
+// ------------------------------------------------------------------ wizard
+
+class WizardAbort extends Error {}
+
+/** Line prompter that works in a terminal and with piped answers. */
+function createPrompter(input = process.stdin, output = process.stdout) {
+  let buffer = '';
+  let ended = false;
+  const lines = [];
+  const waiters = [];
+  const onData = (chunk) => {
+    buffer += chunk;
+    let idx;
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).replace(/\r$/, '');
+      buffer = buffer.slice(idx + 1);
+      if (waiters.length) waiters.shift().resolve(line);
+      else lines.push(line);
+    }
+  };
+  const onEnd = () => {
+    ended = true;
+    if (buffer.length) {
+      const line = buffer;
+      buffer = '';
+      if (waiters.length) waiters.shift().resolve(line);
+      else lines.push(line);
+    }
+    while (waiters.length) waiters.shift().reject(new WizardAbort('No more input.'));
+  };
+  input.setEncoding?.('utf8');
+  input.on('data', onData);
+  input.on('end', onEnd);
+
+  const write = (text) => output.write(text);
+  const log = (text = '') => write(`${text}\n`);
+  const nextLine = () => {
+    if (lines.length) return Promise.resolve(lines.shift());
+    if (ended) return Promise.reject(new WizardAbort('No more input.'));
+    return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
+  };
+  const ask = async (question, def = '') => {
+    write(`${question}${def !== '' ? ` [${def}]` : ''} `);
+    const line = (await nextLine()).trim();
+    return line === '' ? def : line;
+  };
+  const askYesNo = async (question, def = true) => {
+    for (;;) {
+      const raw = (await ask(question, def ? 'Y' : 'n')).toLowerCase();
+      if (raw === 'y' || raw === 'yes') return true;
+      if (raw === 'n' || raw === 'no') return false;
+      log('Please answer y or n.');
+    }
+  };
+  const askChoice = async (question, count, def) => {
+    for (;;) {
+      const raw = await ask(question, String(def));
+      const n = Number(raw);
+      if (Number.isInteger(n) && n >= 1 && n <= count) return n;
+      log(`Please enter a number from 1 to ${count}.`);
+    }
+  };
+  const askNumber = async (question, { def, min = -Infinity, max = Infinity } = {}) => {
+    for (;;) {
+      const raw = await ask(question, def === undefined ? '' : String(def));
+      const n = Number(raw);
+      if (raw !== '' && Number.isFinite(n) && n >= min && n <= max) return n;
+      if (Number.isFinite(min) && Number.isFinite(max)) log(`Please enter a number from ${min} to ${max}.`);
+      else if (Number.isFinite(min)) log(`Please enter a number of at least ${min}.`);
+      else log('Please enter a number.');
+    }
+  };
+  const close = () => {
+    input.removeListener('data', onData);
+    input.removeListener('end', onEnd);
+    input.pause?.();
+  };
+  return { write, log, ask, askYesNo, askChoice, askNumber, close };
+}
+
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.mov', '.webm', '.m4v', '.avi']);
+
+/** List video files in the given folders (not recursive), sorted by path. */
+export function findVideoChoices(dirs = [process.cwd(), 'clips']) {
+  const found = [];
+  for (const dir of dirs) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !VIDEO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+      const full = path.resolve(dir, entry.name);
+      if (!found.includes(full)) found.push(full);
+    }
+  }
+  return found.sort((a, b) => a.localeCompare(b));
+}
+
+function cleanPathInput(raw) {
+  return String(raw || '').trim().replace(/^["']|["']$/g, '');
+}
+
+/**
+ * Interactive step-by-step setup. `--wizard` runs it; in a terminal it also
+ * starts when no video is given. Answers become the same options as the flags.
+ */
+export async function runWizard(initialOpts = {}) {
+  const p = createPrompter();
+  const onSigint = () => {
+    p.log('\nWizard cancelled.');
+    p.close();
+    process.exit(130);
+  };
+  process.once('SIGINT', onSigint);
+  let finalOpts;
+  try {
+    p.log('🎬 Dub Party Clip Packer — wizard');
+    p.log('Press Enter to accept [defaults]. Ctrl+C quits.');
+    p.log('');
+
+    // 1. Video
+    let input = initialOpts.input ? path.resolve(cleanPathInput(initialOpts.input)) : '';
+    const clipsDefault = initialOpts.clips || 'clips';
+    if (!input) {
+      const videos = findVideoChoices([process.cwd(), path.resolve(clipsDefault)]);
+      if (videos.length) {
+        p.log('Videos found:');
+        videos.forEach((file, i) => {
+          const rel = path.relative(process.cwd(), file) || file;
+          p.log(`  ${i + 1}) ${rel}`);
+        });
+        const answer = cleanPathInput(await p.ask('Pick a video (number or path)', '1'));
+        const num = Number(answer);
+        if (Number.isInteger(num) && num >= 1 && num <= videos.length) input = videos[num - 1];
+        else input = path.resolve(answer);
+      } else {
+        p.log('No video files found here or in ./clips.');
+        input = path.resolve(cleanPathInput(await p.ask('Path to the video', '')));
+      }
+    }
+    while (!input || !fs.existsSync(input) || fs.statSync(input).isDirectory()) {
+      p.log(`Video not found: ${input || '(empty)'}`);
+      input = path.resolve(cleanPathInput(await p.ask('Path to the video', '')));
+    }
+
+    // 2. Local or cloud AI
+    p.log('');
+    p.log('AI setup:');
+    p.log('  1) Local AI — WhisperX speech-to-text + Ollama chat model (no cloud keys)');
+    p.log('  2) Cloud — Deepgram speech-to-text + optional OpenAI-compatible chat model');
+    const cloudKey = process.env.DEEPGRAM_API_KEY || '';
+    let modeDefault = 1;
+    if (initialOpts.local || initialOpts.stt === 'whisperx') modeDefault = 1;
+    else if (initialOpts.stt === 'deepgram') modeDefault = 2;
+    else if (cloudKey) modeDefault = 2;
+    let mode = await p.askChoice('Choose 1 or 2', 2, modeDefault);
+    if (mode === 2 && !cloudKey) {
+      p.log('  DEEPGRAM_API_KEY is not set. Add it to .env (https://console.deepgram.com/) or use local AI.');
+      mode = await p.askChoice('Choose 1 or 2', 2, 1);
+      if (mode === 2) {
+        throw new Error('DEEPGRAM_API_KEY is missing. Add it to .env, or run the wizard again and choose Local AI.');
+      }
+    }
+    const local = mode === 1;
+
+    // 3. Speech model and chat model
+    let noLlm = Boolean(initialOpts.noLlm);
+    let whisperModel = initialOpts.whisperModel || process.env.WHISPERX_MODEL || 'medium';
+    if (local) {
+      whisperModel = (await p.ask('Whisper model (tiny, base, small, medium, large-v3)', whisperModel)).trim() || 'medium';
+      if (!noLlm) {
+        const ollamaModel = process.env.PACK_LLM_MODEL || 'qwen2.5:7b';
+        noLlm = !(await p.askYesNo(`Use Ollama (${ollamaModel}) for the title, names and cut pick?`, true));
+      }
+      p.log(
+        process.env.HF_TOKEN || process.env.HUGGINGFACE_TOKEN || process.env.HUGGING_FACE_HUB_TOKEN
+          ? '  Speaker separation: on (HF_TOKEN found).'
+          : '  Speaker separation: off — no HF_TOKEN, so all lines go to one character. See README › Clip Packer › Local AI.',
+      );
+    } else if (!noLlm) {
+      const hasLlm = Boolean(process.env.PACK_LLM_KEY || process.env.OPENAI_API_KEY || process.env.PACK_LLM_URL);
+      if (hasLlm) {
+        noLlm = !(await p.askYesNo('Use the AI chat model for the title, names and cut pick?', true));
+      } else {
+        p.log('No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY): simple defaults will be used for title, names and cut.');
+      }
+    }
+
+    // 4. Which part
+    p.log('');
+    p.log('Which part of the video?');
+    p.log('  1) Whole clip (videos over 2:30 still keep their best 2:30)');
+    p.log('  2) Let AI pick the best part');
+    p.log('  3) I choose start and end times');
+    const partDefault = initialOpts.cut ? 2 : initialOpts.start !== undefined || initialOpts.end !== undefined ? 3 : 1;
+    const part = await p.askChoice('Choose 1, 2 or 3', 3, partDefault);
+    let cut = false;
+    let length = initialOpts.length;
+    let start = initialOpts.start;
+    let end = initialOpts.end;
+    if (part === 2) {
+      cut = true;
+      length = await p.askNumber(`Target length in seconds (10–${LIMITS.maxDuration})`, {
+        def: initialOpts.length ?? DEFAULT_TARGET,
+        min: 10,
+        max: LIMITS.maxDuration,
+      });
+    } else if (part === 3) {
+      let duration = null;
+      try {
+        duration = probeVideo(input, process.env.FFPROBE_PATH || 'ffprobe').duration;
+      } catch {
+        /* duration is optional for the questions */
+      }
+      const whole = duration ? Math.floor(duration) : null;
+      start = await p.askNumber('Start time in seconds', {
+        def: initialOpts.start ?? 0,
+        min: 0,
+        max: whole ?? 100000,
+      });
+      end = await p.askNumber(whole ? `End time in seconds (up to ${whole})` : 'End time in seconds', {
+        def: initialOpts.end ?? (whole ?? Math.ceil(start) + 30),
+        min: start + 0.5,
+        max: 100000,
+      });
+      if (end > LIMITS.maxDuration) {
+        p.log(`  Note: the game limit is ${LIMITS.maxDuration} seconds; the clip will be shortened.`);
+      }
+    }
+
+    // 5. Output folders
+    p.log('');
+    const defaultOut = initialOpts.out || 'packed';
+    const out = (await p.ask('Output folder (MP4, JSON and ZIP)', defaultOut)).trim() || defaultOut;
+    let clips = initialOpts.clips;
+    if (await p.askYesNo(`Copy the finished clip into the clips folder (${clipsDefault})?`, true)) {
+      clips = (await p.ask('Clips folder', clipsDefault)).trim() || clipsDefault;
+    }
+
+    // 6. Summary and confirm
+    const preview = resolveConfig(
+      { ...initialOpts, local, stt: local ? 'whisperx' : 'deepgram', noLlm, cut, length, start, end, whisperModel },
+      process.env,
+    );
+    p.log('');
+    p.log('Ready to pack:');
+    p.log(`  Video:      ${input}`);
+    p.log(
+      `  Speech:     ${local ? `local WhisperX (${preview.whisperx.model})` : `cloud Deepgram (${preview.deepgram.model})`}`,
+    );
+    if (local) {
+      p.log(
+        `  Speakers:   ${preview.whisperx.diarize ? 'on (HF_TOKEN set)' : preview.whisperx.wantSpeakers ? 'off (no HF_TOKEN)' : 'off (--no-diarize)'}`,
+      );
+    }
+    p.log(`  Chat model: ${preview.llm ? `${preview.llm.local ? 'Ollama' : 'LLM'} (${preview.llm.model})` : 'off — simple defaults'}`);
+    p.log(
+      `  Part:       ${cut ? `AI picks about ${length} seconds` : start !== undefined || end !== undefined ? `${start}s to ${end}s` : 'whole clip (auto best part if over 2:30)'}`,
+    );
+    p.log(`  Output:     ${out}`);
+    p.log(`  Clips:      ${clips || 'not copied'}`);
+    p.log('');
+    if (!(await p.askYesNo('Start packing?', true))) {
+      p.log('Cancelled.');
+      return undefined;
+    }
+
+    finalOpts = {
+      ...initialOpts,
+      input,
+      out,
+      clips,
+      local,
+      stt: local ? 'whisperx' : 'deepgram',
+      noLlm,
+      cut,
+      length,
+      start,
+      end,
+      whisperModel,
+    };
+  } catch (err) {
+    if (err instanceof WizardAbort) {
+      p.log('\nWizard cancelled.');
+      return undefined;
+    }
+    throw err;
+  } finally {
+    process.removeListener('SIGINT', onSigint);
+    p.close();
+  }
+  return packClip(finalOpts);
+}
+
 // ------------------------------------------------------------------ CLI
+
+function printResult(res) {
+  console.log('');
+  console.log(
+    `✅ Done! "${res.title}" — ${res.lineCount} line(s), ${res.characterCount} character(s), ${formatTime(res.duration)}, ${formatBytes(res.videoSize)}`,
+  );
+  console.log(`   Folder:  ${res.stageDir}`);
+  console.log(`   Package: ${res.zipPath}`);
+  if (res.clipsPaths) {
+    console.log(`   Copied into the clips folder: ${res.clipsPaths.videoPath}`);
+  } else {
+    console.log(`   To use it now: unzip ${res.zipPath} into your clips/ folder (or copy the files from the folder).`);
+  }
+}
 
 async function main(argv) {
   loadDotEnv();
@@ -1099,25 +1416,25 @@ async function main(argv) {
     console.log(await checkSetup(opts));
     return;
   }
+  if (opts.wizard || (!opts.input && process.stdin.isTTY && process.stdout.isTTY)) {
+    try {
+      const res = await runWizard(opts);
+      if (res) printResult(res);
+    } catch (err) {
+      console.error(`\nError: ${err?.message || err}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (!opts.input) {
-    console.error('Error: give a video file.\n');
+    console.error('Error: give a video file, or run `npm run pack -- --wizard` for step-by-step questions.\n');
     console.error(usage());
     process.exitCode = 2;
     return;
   }
   try {
     const res = await packClip(opts);
-    console.log('');
-    console.log(
-      `✅ Done! "${res.title}" — ${res.lineCount} line(s), ${res.characterCount} character(s), ${formatTime(res.duration)}, ${formatBytes(res.videoSize)}`,
-    );
-    console.log(`   Folder:  ${res.stageDir}`);
-    console.log(`   Package: ${res.zipPath}`);
-    if (res.clipsPaths) {
-      console.log(`   Copied into the clips folder: ${res.clipsPaths.videoPath}`);
-    } else {
-      console.log(`   To use it now: unzip ${res.zipPath} into your clips/ folder (or copy the files from the folder).`);
-    }
+    printResult(res);
   } catch (err) {
     console.error(`\nError: ${err?.message || err}`);
     process.exitCode = 1;

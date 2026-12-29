@@ -69,10 +69,10 @@ The Clip Maker's **🔍 Find talk parts** button (and opening a video without a 
 On your own computer (not on the server), you can turn a raw video into a ready-to-use pair of files:
 
 ```bash
-npm run pack -- path/to/video.mp4 --clips clips
+npm run pack
 ```
 
-The packer needs `ffmpeg` and a Deepgram key (`DEEPGRAM_API_KEY`); an optional LLM key (`PACK_LLM_KEY`) adds the AI best-part pick, title, tagline, character names and cleaned subtitles. To keep everything local, add `--local`: WhisperX does speech-to-text on your GPU and Ollama runs the chat model (no cloud keys). It writes `<name>.mp4` (H.264/AAC, loudness normalised, max 720p and 2:30) and `<name>.json`, and also makes `packed/<name>.zip` with both files at the root. `--clips clips` copies them into this folder right away. Setup, local-AI steps and all options are in the main [README](../README.md#-clip-packer-ai-cli-optional).
+This starts a wizard with simple questions (video, local or cloud AI, part to keep, folders). Or run `npm run pack -- path/to/video.mp4 --clips clips` with flags. The packer needs `ffmpeg` and a Deepgram key (`DEEPGRAM_API_KEY`); an optional LLM key (`PACK_LLM_KEY`) adds the AI best-part pick, title, tagline, character names and cleaned subtitles. To keep everything local, add `--local`: WhisperX does speech-to-text on your GPU and Ollama runs the chat model (no cloud keys). It writes `<name>.mp4` (H.264/AAC, loudness normalised, max 720p and 2:30) and `<name>.json`, and also makes `packed/<name>.zip` with both files at the root. `--clips clips` copies them into this folder right away. Setup, local-AI steps and all options are in the main [README](../README.md#-clip-packer-ai-cli-optional).
 
 ## Docker
 
