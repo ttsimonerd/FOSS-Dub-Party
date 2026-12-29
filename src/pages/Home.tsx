@@ -99,19 +99,23 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
   }, [clips]);
   const hero = clips.length ? clips[heroIdx] || clips[0] : null;
 
-  const refreshRooms = useCallback(async () => {
+  const refreshRooms = useCallback(async (silent = false) => {
     if (!connected) return;
-    setLoadingRooms(true);
+    if (!silent) setLoadingRooms(true);
     const res = await emit<{ rooms?: PublicRoom[] }>('rooms:public', {});
-    setLoadingRooms(false);
+    if (!silent) setLoadingRooms(false);
     if (res.rooms) setPublicRooms(res.rooms);
   }, [connected]);
 
   useEffect(() => {
     if (!connected) return;
     void refreshRooms();
-    const t = window.setInterval(() => void refreshRooms(), 7000);
-    const onFocus = () => void refreshRooms();
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshRooms(true);
+    }, 7000);
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void refreshRooms(true);
+    };
     window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(t);
