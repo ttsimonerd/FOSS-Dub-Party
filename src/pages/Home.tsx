@@ -68,7 +68,6 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
   const [showMic, setShowMic] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const codeRef = useRef<HTMLInputElement | null>(null);
-  const nameRef = useRef<HTMLInputElement | null>(null);
 
   // Clip library comes from the server: videos in the clips/ folder + community clips.
   useEffect(() => {
@@ -126,8 +125,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
   const run = async (key: string, fn: () => Promise<boolean>) => {
     if (busy) return;
     if (!profile.name.trim()) {
-      nameRef.current?.focus();
-      nameRef.current?.scrollIntoView({ behavior: reducedMotionActive() ? 'auto' : 'smooth', block: 'center' });
+      setShowProfile(true);
       toast('Pick a stage name first so friends know who is talking.', 'err');
       return;
     }
@@ -456,7 +454,6 @@ docker compose up -d
               <label htmlFor="profile-name-modal">Stage name</label>
               <input
                 id="profile-name-modal"
-                ref={nameRef}
                 value={profile.name}
                 maxLength={16}
                 placeholder="e.g. DJ McScreech"
