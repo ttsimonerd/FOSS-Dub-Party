@@ -287,7 +287,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                     <Avatar emoji={l.character.emoji} color={l.character.color} size={28} />
                     <div className="my-take-info">
                       <span className="small muted">
-                        {l.character.name} · “{l.line.text.length > 64 ? `${l.line.text.slice(0, 64)}…` : l.line.text}”
+                        {l.character.name} · {l.line.text.trim() ? `“${l.line.text.length > 64 ? `${l.line.text.slice(0, 64)}…` : l.line.text}”` : '♪ ♪'}
                       </span>
                     </div>
                     {take ? (
