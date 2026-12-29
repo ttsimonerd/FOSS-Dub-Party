@@ -87,6 +87,7 @@ export function Maker({ navigate, profile }: Props) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [detecting, setDetecting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [savedClip, setSavedClip] = useState<Clip | null>(null);
   const [custom, setCustom] = useState<Clip[]>([]);
   const [videoTime, setVideoTime] = useState(0);
@@ -188,10 +189,13 @@ export function Maker({ navigate, profile }: Props) {
     return () => cancelAnimationFrame(raf);
   }, [video]);
 
-  const pickFile = async (e: ChangeEvent<HTMLInputElement>) => {
+  const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (file) void loadFile(file);
+  };
+
+  const loadFile = async (file: File) => {
     const extMatch = /\.(mp4|webm|m4v)$/i.exec(file.name);
     if (!extMatch) {
       toast('Use an MP4, M4V or WebM video file.', 'err');
@@ -594,7 +598,15 @@ export function Maker({ navigate, profile }: Props) {
   const vDur = video ? video.duration : 2;
 
   return (
-    <div className="page maker-page">
+    <div
+      className="page maker-page"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+    >
       <header className="site-header">
         <button type="button" className="brand brand-btn" onClick={() => navigate('/')}>
           <span className="brand-mark" aria-hidden="true">🎙️</span>
@@ -650,9 +662,28 @@ export function Maker({ navigate, profile }: Props) {
               </div>
               <input ref={fileRef} id="clip-file" type="file" accept=".mp4,.m4v,.webm,video/mp4,video/webm" className="visually-hidden" onChange={(e) => void pickFile(e)} />
               {!video ? (
-                <button type="button" className="dropzone" onClick={() => fileRef.current?.click()}>
+                <button
+                  type="button"
+                  className={cls('dropzone', dragOver && 'is-dragover')}
+                  onClick={() => fileRef.current?.click()}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes('Files')) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    setDragOver(true);
+                  }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={(e) => {
+                    if (!e.dataTransfer.types.includes('Files')) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragOver(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) void loadFile(file);
+                  }}
+                >
                   <span className="dropzone-emoji">🎞️</span>
-                  <strong>Choose a video file</strong>
+                  <strong>Choose or drop a video file</strong>
                   <span className="small muted">A funny clip, a home video, a game capture… up to 120 MB and 2:30 long.</span>
                   <span className="small muted">Only upload videos you have the right to share. Keep it friendly!</span>
                 </button>

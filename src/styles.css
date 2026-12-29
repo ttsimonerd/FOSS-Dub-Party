@@ -4050,6 +4050,11 @@ input[type='checkbox'] {
   background: color-mix(in srgb, var(--sky) 4%, transparent);
 }
 
+.dropzone.is-dragover {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 8%, transparent);
+}
+
 .dropzone-emoji {
   font-size: 2.25rem;
   line-height: 1;
