@@ -47,5 +47,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:3000/healthz | grep -q '"ok":true'
-          curl -fsS http://127.0.0.1:3000/api/clips | grep -q '"builtin":true'
+          # The image starts with an empty clips folder, so check the response shape, not a sample clip.
+          curl -fsS http://127.0.0.1:3000/api/clips | grep -q '"builtin":\['
+          curl -fsS http://127.0.0.1:3000/api/clips | grep -q '"custom":\['
           docker rm -f dub-party-ci
