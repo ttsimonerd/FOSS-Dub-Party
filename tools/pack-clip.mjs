@@ -1,0 +1,836 @@
+#!/usr/bin/env node
+// Dub Party Clip Packer — turn a raw video into a ready-to-use clip package.
+//
+//   npm run pack -- video.mp4 [--cut] [--clips clips] ...
+//
+// It extracts the audio, transcribes it with speaker separation (Deepgram),
+// optionally asks an LLM to pick the best moment and write the clip metadata,
+// then cuts a clean H.264/AAC MP4 and writes the script JSON next to it in a ZIP.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  DEFAULT_TARGET,
+  LIMITS,
+  PALETTE,
+  chooseCutFallback,
+  clamp,
+  createZip,
+  cutFromIndices,
+  limitLines,
+  limitSpeakers,
+  linesFromWords,
+  renumberSpeakers,
+  round2,
+  round3,
+  slugify,
+  titleFromFilename,
+  toTimedLines,
+  wordsFromDeepgram,
+} from './pack-lib.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// ------------------------------------------------------------------ config
+
+/** Read simple KEY=VALUE lines from the repo .env without overriding real env vars. */
+function loadDotEnv() {
+  try {
+    const text = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+      if (!m || line.trim().startsWith('#')) continue;
+      let value = m[2];
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (!(m[1] in process.env)) process.env[m[1]] = value;
+    }
+  } catch {
+    /* no .env file: use the environment only */
+  }
+}
+
+function usage() {
+  return `🎬 Dub Party Clip Packer
+
+Turn a raw video into a ready-to-use Dub Party clip package:
+  <name>.mp4 (H.264 + AAC, loudness normalised) + <name>.json (script), zipped together.
+
+Usage:
+  npm run pack -- <video> [options]
+
+Options:
+  --cut                 Let AI pick the best part, even if the video is under 2:30
+  --length <seconds>    Target length for the picked part (10–150, default 90)
+  --start <seconds>     Cut from this time (skips AI part picking)
+  --end <seconds>       Cut until this time
+  --out <dir>           Output folder for the package (default: ./packed)
+  --clips <dir>         Also copy the MP4 + JSON into this clips folder
+  --name <slug>         File name for the clip (default: from the title)
+  --lang <code>         Spoken language for transcription (default: en)
+  --model <model>       Deepgram model (default: nova-3)
+  --no-llm              Skip the LLM step (no AI title/names/best cut)
+  -h, --help            Show this help
+
+Environment (or .env in the repo root):
+  DEEPGRAM_API_KEY      Required. Speech-to-text with speakers (Deepgram).
+  PACK_LLM_KEY          Optional. Key for an OpenAI-compatible chat model
+                        (falls back to OPENAI_API_KEY).
+  PACK_LLM_URL          Default: https://api.openai.com/v1/chat/completions
+  PACK_LLM_MODEL        Default: gpt-4o-mini
+  FFMPEG_PATH           ffmpeg binary (default: ffmpeg)
+  FFPROBE_PATH          ffprobe binary (default: ffprobe)
+  DEEPGRAM_BASE_URL     Default: https://api.deepgram.com
+  DEEPGRAM_MODEL        Default: nova-3
+`;
+}
+
+export function parseArgs(argv) {
+  const opts = {
+    input: undefined,
+    out: 'packed',
+    clips: undefined,
+    name: undefined,
+    start: undefined,
+    end: undefined,
+    length: undefined,
+    cut: false,
+    noLlm: false,
+    lang: 'en',
+    model: process.env.DEEPGRAM_MODEL || 'nova-3',
+    help: false,
+  };
+  const takeValue = (flag, i) => {
+    if (i + 1 >= argv.length || argv[i + 1].startsWith('-') && argv[i + 1] !== '-') {
+      throw new Error(`${flag} needs a value.`);
+    }
+    return argv[i + 1];
+  };
+  for (let i = 0; i < argv.length; i++) {
+    let arg = argv[i];
+    let inline = null;
+    if (arg.startsWith('--') && arg.includes('=')) {
+      const k = arg.indexOf('=');
+      inline = arg.slice(k + 1);
+      arg = arg.slice(0, k);
+    }
+    const val = () => {
+      if (inline !== null) return inline;
+      const v = takeValue(arg, i);
+      i++;
+      return v;
+    };
+    if (arg === '--help' || arg === '-h') opts.help = true;
+    else if (arg === '--cut') opts.cut = true;
+    else if (arg === '--no-llm') opts.noLlm = true;
+    else if (arg === '--out') opts.out = val();
+    else if (arg === '--clips') opts.clips = val();
+    else if (arg === '--name') opts.name = val();
+    else if (arg === '--lang') opts.lang = val();
+    else if (arg === '--model') opts.model = val();
+    else if (arg === '--start' || arg === '--end' || arg === '--length') {
+      const n = Number(val());
+      if (!Number.isFinite(n) || n < 0) throw new Error(`${arg} needs a number of seconds.`);
+      opts[arg.slice(2)] = n;
+    } else if (arg.startsWith('-')) throw new Error(`Unknown option: ${arg}`);
+    else if (!opts.input) opts.input = arg;
+    else throw new Error(`Unexpected argument: ${arg}`);
+  }
+  if (opts.length !== undefined && (opts.length < 10 || opts.length > LIMITS.maxDuration)) {
+    throw new Error(`--length must be between 10 and ${LIMITS.maxDuration} seconds.`);
+  }
+  if (opts.start !== undefined && opts.end !== undefined && opts.end <= opts.start) {
+    throw new Error('--end must be greater than --start.');
+  }
+  if (opts.out !== undefined && !String(opts.out).trim()) throw new Error('--out needs a folder.');
+  if (opts.clips !== undefined && !String(opts.clips).trim()) throw new Error('--clips needs a folder.');
+  return opts;
+}
+
+// ------------------------------------------------------------------ ffmpeg helpers
+
+function formatTime(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const rem = (s - m * 60).toFixed(1).padStart(4, '0');
+  return `${m}:${rem}`;
+}
+
+function formatBytes(n) {
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function probeVideo(file, ffprobe) {
+  const res = spawnSync(
+    ffprobe,
+    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (res.error) {
+    if (res.error.code === 'ENOENT') {
+      throw new Error('ffprobe was not found. Install ffmpeg (it includes ffprobe) or set FFPROBE_PATH.');
+    }
+    throw res.error;
+  }
+  if (res.status !== 0) {
+    throw new Error(`ffprobe could not read ${path.basename(file)}: ${(res.stderr || '').trim().slice(0, 300)}`);
+  }
+  let info;
+  try {
+    info = JSON.parse(res.stdout);
+  } catch {
+    throw new Error('ffprobe returned invalid JSON.');
+  }
+  const streams = Array.isArray(info.streams) ? info.streams : [];
+  const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  const audio = streams.find((s) => s.codec_type === 'audio');
+  const duration = Number(info.format?.duration) || Number(video?.duration) || 0;
+  if (!video) throw new Error('This file has no video stream.');
+  if (!(duration > 0)) throw new Error('Could not read the video length.');
+  return {
+    duration,
+    hasAudio: Boolean(audio),
+    width: Number(video.width) || 0,
+    height: Number(video.height) || 0,
+  };
+}
+
+/** Extract small mono 16 kHz audio for speech-to-text (MP3, with WAV fallback). */
+function extractAudio(input, tmpDir, ffmpeg) {
+  const run = (args) =>
+    spawnSync(ffmpeg, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+
+  const mp3 = path.join(tmpDir, 'audio.mp3');
+  let res = run([
+    '-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000',
+    '-c:a', 'libmp3lame', '-b:a', '48k', mp3,
+  ]);
+  if (res.error) {
+    if (res.error.code === 'ENOENT') {
+      throw new Error('ffmpeg was not found. Install ffmpeg or set FFMPEG_PATH.');
+    }
+    throw res.error;
+  }
+  if (res.status === 0 && fs.existsSync(mp3) && fs.statSync(mp3).size > 0) {
+    return { file: mp3, mime: 'audio/mpeg', size: fs.statSync(mp3).size };
+  }
+
+  const wav = path.join(tmpDir, 'audio.wav');
+  res = run([
+    '-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000',
+    '-c:a', 'pcm_s16le', wav,
+  ]);
+  if (res.status !== 0 || !fs.existsSync(wav) || !fs.statSync(wav).size) {
+    throw new Error(
+      `ffmpeg could not read audio from the video: ${(res.stderr || '').trim().slice(0, 300) || 'unknown error'}`,
+    );
+  }
+  return { file: wav, mime: 'audio/wav', size: fs.statSync(wav).size };
+}
+
+/** Cut + re-encode the chosen window into a clean game-ready MP4. */
+function transcode({ input, output, start, duration, ffmpeg, crf = 22 }) {
+  const filter =
+    "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  const args = [
+    '-v', 'error', '-y',
+    '-ss', String(round3(start)),
+    '-i', input,
+    '-t', String(round3(duration)),
+    '-map', '0:v:0',
+    '-map', '0:a:0?',
+    '-vf', filter,
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', String(crf),
+    '-pix_fmt', 'yuv420p', '-profile:v', 'high',
+    '-movflags', '+faststart',
+    '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2',
+    '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+    output,
+  ];
+  const res = spawnSync(ffmpeg, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (res.error) {
+    if (res.error.code === 'ENOENT') {
+      throw new Error('ffmpeg was not found. Install ffmpeg or set FFMPEG_PATH.');
+    }
+    throw res.error;
+  }
+  if (res.status !== 0 || !fs.existsSync(output) || fs.statSync(output).size === 0) {
+    throw new Error(
+      `ffmpeg could not make the clip: ${(res.stderr || '').trim().slice(0, 500) || 'unknown error'}`,
+    );
+  }
+}
+
+// ------------------------------------------------------------------ AI calls
+
+function apiErrorText(text) {
+  try {
+    const data = JSON.parse(text);
+    return (
+      data?.error?.message ||
+      data?.error ||
+      data?.err_msg ||
+      data?.message ||
+      String(text || '')
+    );
+  } catch {
+    return String(text || '');
+  }
+}
+
+function shortError(err) {
+  return String(err?.message || err || 'unknown error').replace(/\s+/g, ' ').slice(0, 160);
+}
+
+/** Send the audio to Deepgram and get words with speaker labels. */
+async function transcribeAudio({ audio, opts, key, base }) {
+  const params = new URLSearchParams({
+    model: opts.model,
+    diarize: 'true',
+    smart_format: 'true',
+    punctuate: 'true',
+    utterances: 'true',
+  });
+  if (opts.lang) params.set('language', opts.lang);
+
+  let res;
+  try {
+    res = await fetch(`${base}/v1/listen?${params}`, {
+      method: 'POST',
+      headers: { authorization: `Token ${key}`, 'content-type': audio.mime },
+      body: fs.readFileSync(audio.file),
+      signal: AbortSignal.timeout(600000),
+    });
+  } catch (err) {
+    throw new Error(`Could not reach Deepgram: ${shortError(err)}`);
+  }
+  const text = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* keep raw text for the error message */
+  }
+  if (!res.ok) {
+    const detail = apiErrorText(text).slice(0, 300);
+    if (res.status === 401) {
+      throw new Error('Deepgram rejected the API key. Check DEEPGRAM_API_KEY.');
+    }
+    if (res.status === 402 || res.status === 403) {
+      throw new Error(`Deepgram refused the request (${res.status}): ${detail || 'check your plan / credit.'}`);
+    }
+    if (res.status === 429) {
+      throw new Error('Deepgram rate limit reached. Wait a minute and try again.');
+    }
+    throw new Error(`Deepgram request failed (${res.status}): ${detail || 'unknown error'}`);
+  }
+  if (data?.error || data?.err_msg) {
+    throw new Error(`Deepgram error: ${apiErrorText(text).slice(0, 300)}`);
+  }
+  return wordsFromDeepgram(data);
+}
+
+function parseJsonObject(raw) {
+  let s = String(raw || '').trim();
+  s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const a = s.indexOf('{');
+  const b = s.lastIndexOf('}');
+  if (a >= 0 && b > a) s = s.slice(a, b + 1);
+  return JSON.parse(s);
+}
+
+/** Ask an OpenAI-compatible chat model for a JSON object. */
+async function chatJson(llm, system, user) {
+  const call = async (withJsonFormat) => {
+    const body = {
+      model: llm.model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      temperature: 0.6,
+    };
+    if (withJsonFormat) body.response_format = { type: 'json_object' };
+    let res;
+    try {
+      res = await fetch(llm.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${llm.key}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(90000),
+      });
+    } catch (err) {
+      throw new Error(`Could not reach the LLM: ${shortError(err)}`);
+    }
+    const text = await res.text();
+    return { res, text };
+  };
+
+  let { res, text } = await call(true);
+  if (!res.ok && res.status === 400 && /response_format|json_object/i.test(text)) {
+    ({ res, text } = await call(false));
+  }
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('The LLM rejected the API key. Check PACK_LLM_KEY.');
+    throw new Error(`LLM request failed (${res.status}): ${apiErrorText(text).slice(0, 200)}`);
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('The LLM returned invalid JSON.');
+  }
+  const content = data?.choices?.[0]?.message?.content;
+  const raw = Array.isArray(content)
+    ? content.map((c) => c?.text || '').join('')
+    : String(content || '');
+  return parseJsonObject(raw);
+}
+
+const CUT_SYSTEM =
+  'You are a sharp video editor who cuts short funny clips for a party dubbing game. You pick the most entertaining, self-contained exchange. Reply with JSON only, no markdown.';
+
+function buildCutPrompt(lines, target) {
+  const rows = lines
+    .map((l, i) => `[${i}] ${formatTime(l.start)}-${formatTime(l.end)} Speaker ${l.speaker}: ${l.text}`)
+    .join('\n');
+  return `Choose the best continuous part of this transcript for a dubbing party clip.
+
+Rules:
+- From the start of the first chosen line to the end of the last chosen line, the clip should be 10 to ${target} seconds long.
+- Pick a complete exchange or joke that makes sense on its own, with a setup and a payoff.
+- Funny, dramatic or surprising dialogue wins. Avoid long boring setup when you can.
+- Use only the line numbers shown. Start at the first line of the moment and end at the last line.
+
+Transcript (timestamps from the start of the source video):
+${rows}
+
+Reply with exactly: {"start_index": <number>, "end_index": <number>}`;
+}
+
+const META_SYSTEM =
+  'You write short, punchy packaging for a party dubbing game: titles, taglines, character names, emojis and clean subtitles. Keep the language of the transcript. Reply with JSON only, no markdown.';
+
+function buildMetaPrompt({ lines, duration, speakerCount, filename }) {
+  const rows = lines.map((l, i) => `${i}. [Speaker ${l.speaker}] ${l.text}`).join('\n');
+  return `Write package metadata for this dubbing clip. It is ${round2(duration)} seconds long and has ${speakerCount} speaker(s).
+
+Lines (index. [speaker] subtitle):
+${rows}
+
+Return exactly this JSON shape:
+{
+  "title": "short, funny, specific title, max ${LIMITS.maxTitle} characters, no surrounding quotes",
+  "tagline": "one short teaser line, max ${LIMITS.maxTagline} characters",
+  "emoji": "one emoji that fits the clip",
+  "characters": [{"speaker": 1, "name": "short character name, max ${LIMITS.maxName} characters", "emoji": "one emoji", "color": "#rrggbb"}],
+  "lines": [{"i": 0, "text": "clean subtitle text, max 120 characters"}]
+}
+
+Rules:
+- Include one character for every speaker number 1 to ${speakerCount}.
+- Use these colors, one per character: ${PALETTE.join(', ')}.
+- Keep every line index "i" exactly as listed. Do not merge, split, reorder or drop lines.
+- In "lines", fix obvious transcription errors and drop filler words only when the meaning stays the same.
+- Source file name (for context only): ${filename}`;
+}
+
+function cleanText(value, max) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '';
+}
+
+function cleanLabel(value, max) {
+  return cleanText(value, max)
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
+function cleanEmoji(value, fallback) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!s) return fallback;
+  const em = [...s].slice(0, 4).join('');
+  return em || fallback;
+}
+
+function speakerNumber(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
+  const m = /\d+/.exec(String(value ?? ''));
+  return m ? Number(m[0]) : NaN;
+}
+
+/** Merge the model's metadata with safe fallbacks and the game's limits. */
+function applyMetadata(meta, { speakerCount, lines, fallbackTitle }) {
+  const m = meta && typeof meta === 'object' ? meta : {};
+  const title = cleanLabel(m.title, LIMITS.maxTitle) || fallbackTitle;
+  const tagline = cleanLabel(m.tagline, LIMITS.maxTagline);
+  const emoji = cleanEmoji(m.emoji, '🎬');
+
+  const rawChars = Array.isArray(m.characters) ? m.characters : [];
+  const characters = [];
+  for (let n = 1; n <= speakerCount; n++) {
+    const found = rawChars.find((c) => speakerNumber(c?.speaker) === n);
+    const name =
+      cleanLabel(found?.name, LIMITS.maxName) || (speakerCount > 1 ? `Speaker ${n}` : 'Character 1');
+    const color = /^#[0-9a-f]{6}$/i.test(found?.color || '')
+      ? String(found.color).toLowerCase()
+      : PALETTE[(n - 1) % PALETTE.length];
+    characters.push({
+      id: `c${n}`,
+      name,
+      emoji: cleanEmoji(found?.emoji, speakerCount > 1 ? '🗣️' : '🙂'),
+      color,
+    });
+  }
+
+  // Optional cleaned subtitles from the model, keyed by line index.
+  const textByIndex = new Map();
+  if (Array.isArray(m.lines)) {
+    for (const entry of m.lines) {
+      const idx = Number(entry?.i ?? entry?.index);
+      const text = cleanText(entry?.text, LIMITS.maxLineText);
+      if (Number.isInteger(idx) && idx >= 0 && idx < lines.length && text) textByIndex.set(idx, text);
+    }
+  } else if (m.lines && typeof m.lines === 'object') {
+    for (const [key, value] of Object.entries(m.lines)) {
+      const idx = Number(key);
+      const text = cleanText(value, LIMITS.maxLineText);
+      if (Number.isInteger(idx) && idx >= 0 && idx < lines.length && text) textByIndex.set(idx, text);
+    }
+  }
+
+  return {
+    title,
+    tagline,
+    emoji,
+    characters,
+    lines: lines.map((l, i) => ({ ...l, text: textByIndex.get(i) || l.text })),
+  };
+}
+
+// ------------------------------------------------------------------ packaging
+
+function clampScriptLines(lines, duration) {
+  const out = [];
+  for (const l of lines) {
+    if (l.start >= duration - 0.05) continue;
+    const start = round2(Math.min(l.start, Math.max(0, duration - 0.3)));
+    let end = round2(Math.min(l.end, duration));
+    if (end - start < 0.3) end = round2(Math.min(duration, start + 0.3));
+    if (end - start < 0.2) continue;
+    out.push({ ...l, start, end });
+  }
+  return out;
+}
+
+/** Drop characters that no longer have a line, and renumber 1..K again. */
+function compactCharacters(characters, lines) {
+  const used = [];
+  for (const l of lines) if (!used.includes(l.speaker)) used.push(l.speaker);
+  const map = new Map(used.map((s, i) => [s, i + 1]));
+  return {
+    characters: used.map((s) => {
+      const src = characters[s - 1] || { name: `Speaker ${s}`, emoji: '🙂', color: PALETTE[(s - 1) % PALETTE.length] };
+      return { id: `c${map.get(s)}`, name: src.name, emoji: src.emoji, color: src.color };
+    }),
+    lines: lines.map((l) => ({ ...l, speaker: map.get(l.speaker) })),
+  };
+}
+
+function makeSlug(opts, title, inputPath) {
+  if (opts.name) return slugify(opts.name, 'clip');
+  return (
+    slugify(title, '') ||
+    slugify(path.basename(inputPath).replace(/\.[^.]+$/, ''), 'clip')
+  );
+}
+
+/** Choose the cut window (manual, AI, or fallback) and return {start,end,label}. */
+async function chooseWindow({ opts, lines, sourceDuration, llm }) {
+  const lead = 0.35;
+  const tail = 0.5;
+
+  if (opts.start !== undefined || opts.end !== undefined) {
+    let start = opts.start ?? null;
+    let end = opts.end ?? null;
+    if (start !== null && start >= sourceDuration) {
+      throw new Error(`--start ${start}s is past the end of the video (${formatTime(sourceDuration)}).`);
+    }
+    if (start !== null && end === null) end = Math.min(sourceDuration, start + LIMITS.maxDuration);
+    if (end !== null && start === null) start = Math.max(0, end - LIMITS.maxDuration);
+    start = Math.max(0, start);
+    end = Math.min(sourceDuration, end);
+    if (!(end - start >= 1)) throw new Error('The cut must be at least 1 second long.');
+    if (end - start > LIMITS.maxDuration + 0.05) {
+      throw new Error(
+        `That cut is ${formatTime(end - start)} long; the game limit is ${formatTime(LIMITS.maxDuration)}. Shorten it with --start/--end.`,
+      );
+    }
+    return { start: round3(start), end: round3(end), label: 'manual cut' };
+  }
+
+  const needsCut = opts.cut || sourceDuration > LIMITS.maxDuration + 0.05;
+  if (!needsCut) return { start: 0, end: round3(sourceDuration), label: 'kept whole video' };
+
+  const target = clamp(opts.length ?? DEFAULT_TARGET, 10, LIMITS.maxDuration);
+  let chosen = null;
+  let label = 'busiest speech window';
+  if (llm) {
+    try {
+      const answer = await chatJson(llm, CUT_SYSTEM, buildCutPrompt(lines, target));
+      chosen = cutFromIndices(lines, answer?.start_index, answer?.end_index, sourceDuration);
+      if (chosen) label = 'AI pick';
+      else console.log('   AI cut was outside the limits; using the busiest speech window instead.');
+    } catch (err) {
+      console.log(`   AI cut failed (${shortError(err)}); using the busiest speech window instead.`);
+    }
+  }
+  if (!chosen) chosen = chooseCutFallback(lines, sourceDuration, target);
+  // Never exceed the game limit, even if the source is barely over 2:30.
+  const end = Math.min(chosen.end, sourceDuration, chosen.start + LIMITS.maxDuration);
+  const start = Math.max(0, Math.min(chosen.start, end - Math.min(1, end)));
+  return { start: round3(start), end: round3(end), label: `${label} (${formatTime(end - start)} of ${formatTime(sourceDuration)})` };
+}
+
+/**
+ * Run the whole packing pipeline.
+ * @param {ReturnType<typeof parseArgs>} opts
+ */
+export async function packClip(opts) {
+  const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+  const ffprobe = process.env.FFPROBE_PATH || 'ffprobe';
+  const input = path.resolve(opts.input);
+  if (!fs.existsSync(input)) throw new Error(`Video not found: ${input}`);
+  if (fs.statSync(input).isDirectory()) throw new Error(`That is a folder, not a video: ${input}`);
+
+  const sttKey = process.env.DEEPGRAM_API_KEY || '';
+  if (!sttKey) {
+    throw new Error(
+      'DEEPGRAM_API_KEY is missing. Create a key at https://console.deepgram.com/ and add DEEPGRAM_API_KEY=... to .env or your environment.',
+    );
+  }
+  const sttBase = (process.env.DEEPGRAM_BASE_URL || 'https://api.deepgram.com').replace(/\/+$/, '');
+
+  const llmKey = process.env.PACK_LLM_KEY || process.env.OPENAI_API_KEY || '';
+  const llm =
+    !opts.noLlm && llmKey
+      ? {
+          key: llmKey,
+          url: process.env.PACK_LLM_URL || 'https://api.openai.com/v1/chat/completions',
+          model: process.env.PACK_LLM_MODEL || 'gpt-4o-mini',
+        }
+      : null;
+
+  console.log('🎬 Dub Party Clip Packer');
+  console.log(`   Input: ${input}`);
+
+  const info = probeVideo(input, ffprobe);
+  console.log(
+    `   Source: ${formatTime(info.duration)} · ${info.width}x${info.height}${info.hasAudio ? '' : ' · no audio'}`,
+  );
+  if (!info.hasAudio) {
+    throw new Error('This video has no audio track, so there is nothing to transcribe. Add a clip with voices.');
+  }
+  if (!llm && !opts.noLlm) {
+    console.log('   No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY). Using simple defaults for title, names and cut.');
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-pack-'));
+  try {
+    // 1. Audio for speech-to-text.
+    console.log('1/5 Reading the audio…');
+    const audio = extractAudio(input, tmpDir, ffmpeg);
+    console.log(`   Extracted ${formatTime(info.duration)} of audio (${formatBytes(audio.size)}).`);
+
+    // 2. Transcription with speaker separation.
+    console.log('2/5 Transcribing and separating speakers (Deepgram)…');
+    const words = await transcribeAudio({ audio, opts, key: sttKey, base: sttBase });
+    if (!words.length) {
+      throw new Error('No speech was found in this video. Check that the voices are audible.');
+    }
+    let lines = linesFromWords(words);
+    if (!lines.length) throw new Error('No speech was found in this video.');
+    lines = renumberSpeakers(limitSpeakers(lines, LIMITS.maxCharacters)).lines;
+
+    // 3. Pick the part of the video to keep.
+    console.log(
+      opts.cut || info.duration > LIMITS.maxDuration + 0.05 || opts.start !== undefined || opts.end !== undefined
+        ? '3/5 Choosing the best part…'
+        : '3/5 Using the whole video…',
+    );
+    const win = await chooseWindow({ opts, lines, sourceDuration: info.duration, llm });
+    console.log(`   Window: ${formatTime(win.start)} → ${formatTime(win.end)} · ${win.label}`);
+
+    let timed = toTimedLines(lines, win.start, win.end);
+    if (!timed.length) {
+      throw new Error('No speech was found in the selected part. Choose another window with --start/--end.');
+    }
+    timed = limitLines(timed, LIMITS.maxLines);
+    const numbered = renumberSpeakers(timed);
+    timed = numbered.lines;
+    const speakerCount = numbered.speakerCount;
+    console.log(
+      `   ${timed.length} line(s) · ${speakerCount} speaker(s) · ${words.length} words`,
+    );
+
+    // 4. Title, tagline, character names and cleaned subtitles.
+    const fallbackTitle = titleFromFilename(input);
+    let meta = null;
+    if (llm) {
+      console.log('4/5 Asking AI for a title, tagline, character names and clean subtitles…');
+      try {
+        meta = await chatJson(
+          llm,
+          META_SYSTEM,
+          buildMetaPrompt({
+            lines: timed,
+            duration: win.end - win.start,
+            speakerCount,
+            filename: path.basename(input),
+          }),
+        );
+      } catch (err) {
+        meta = null;
+        console.log(`   AI metadata failed (${shortError(err)}); using simple defaults.`);
+      }
+    } else {
+      console.log('4/5 Building the script…');
+    }
+    const applied = applyMetadata(meta, { speakerCount, lines: timed, fallbackTitle });
+    const slug = makeSlug(opts, applied.title, input);
+
+    // 5. Transcode and package.
+    console.log('5/5 Cutting, cleaning audio and packing the video…');
+    const outDir = path.resolve(opts.out || 'packed');
+    const stageDir = path.join(outDir, slug);
+    fs.mkdirSync(stageDir, { recursive: true });
+    const videoName = `${slug}.mp4`;
+    const jsonName = `${slug}.json`;
+    const videoPath = path.join(stageDir, videoName);
+    const jsonPath = path.join(stageDir, jsonName);
+    const zipPath = path.join(outDir, `${slug}.zip`);
+
+    transcode({ input, output: videoPath, start: win.start, duration: win.end - win.start, ffmpeg });
+    if (fs.statSync(videoPath).size > LIMITS.maxBytes) {
+      console.log('   File is larger than 120 MB, encoding a little smaller…');
+      transcode({ input, output: videoPath, start: win.start, duration: win.end - win.start, ffmpeg, crf: 28 });
+    }
+    if (fs.statSync(videoPath).size > LIMITS.maxBytes) {
+      throw new Error(
+        `The video is still ${formatBytes(fs.statSync(videoPath).size)} after compression; the game limit is 120 MB. Shorten the cut.`,
+      );
+    }
+
+    const outInfo = probeVideo(videoPath, ffprobe);
+    const outDuration = outInfo.duration || win.end - win.start;
+    const clamped = clampScriptLines(applied.lines, outDuration);
+    if (!clamped.length) throw new Error('The cut removed every line. Choose another window with --start/--end.');
+    const compact = compactCharacters(applied.characters, clamped);
+
+    const script = {
+      title: applied.title,
+      emoji: applied.emoji,
+      tagline: applied.tagline,
+      duration: round2(outDuration),
+      characters: compact.characters,
+      lines: compact.lines.map((l) => ({
+        characterId: `c${l.speaker}`,
+        text: l.text,
+        start: l.start,
+        end: l.end,
+      })),
+    };
+    const jsonText = `${JSON.stringify(script, null, 2)}\n`;
+    fs.writeFileSync(jsonPath, jsonText);
+
+    fs.writeFileSync(
+      zipPath,
+      createZip([
+        { name: videoName, data: fs.readFileSync(videoPath) },
+        { name: jsonName, data: Buffer.from(jsonText, 'utf8') },
+      ]),
+    );
+
+    let clipsPaths = null;
+    if (opts.clips) {
+      const clipsDir = path.resolve(opts.clips);
+      fs.mkdirSync(clipsDir, { recursive: true });
+      clipsPaths = {
+        videoPath: path.join(clipsDir, videoName),
+        jsonPath: path.join(clipsDir, jsonName),
+      };
+      fs.copyFileSync(videoPath, clipsPaths.videoPath);
+      fs.copyFileSync(jsonPath, clipsPaths.jsonPath);
+    }
+
+    return {
+      title: applied.title,
+      slug,
+      duration: round2(outDuration),
+      lineCount: script.lines.length,
+      characterCount: script.characters.length,
+      videoSize: fs.statSync(videoPath).size,
+      window: { start: win.start, end: win.end, label: win.label },
+      stageDir,
+      videoPath,
+      jsonPath,
+      zipPath,
+      clipsPaths,
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// ------------------------------------------------------------------ CLI
+
+async function main(argv) {
+  loadDotEnv();
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (err) {
+    console.error(`Error: ${err.message}\n`);
+    console.error(usage());
+    process.exitCode = 2;
+    return;
+  }
+  if (opts.help) {
+    console.log(usage());
+    return;
+  }
+  if (!opts.input) {
+    console.error('Error: give a video file.\n');
+    console.error(usage());
+    process.exitCode = 2;
+    return;
+  }
+  try {
+    const res = await packClip(opts);
+    console.log('');
+    console.log(
+      `✅ Done! "${res.title}" — ${res.lineCount} line(s), ${res.characterCount} character(s), ${formatTime(res.duration)}, ${formatBytes(res.videoSize)}`,
+    );
+    console.log(`   Folder:  ${res.stageDir}`);
+    console.log(`   Package: ${res.zipPath}`);
+    if (res.clipsPaths) {
+      console.log(`   Copied into the clips folder: ${res.clipsPaths.videoPath}`);
+    } else {
+      console.log(`   To use it now: unzip ${res.zipPath} into your clips/ folder (or copy the files from the folder).`);
+    }
+  } catch (err) {
+    console.error(`\nError: ${err?.message || err}`);
+    process.exitCode = 1;
+  }
+}
+
+const isMain =
+  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) void main(process.argv.slice(2));

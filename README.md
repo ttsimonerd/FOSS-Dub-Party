@@ -30,6 +30,7 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 - **Voting & results** — Best Voice, Versus winners, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, and a **WAV download** of each pass.
 - **Solo run** — voice every character yourself, then watch your own premiere and chase a 100 Dub Score.
 - **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
+- **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI separates the speakers, writes clean subtitles, picks the best part of long videos, names the title/tagline/characters, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
 - **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, noise processing presets, and mic test.
 - **In Turns mode** — actors record one at a time in story order instead of all at once.
 - **Five themes + reduced motion** — pick **Studio Night** (default), **Daylight**, **Ocean**, **Ember** or **Cinema** in the profile popup (click your name at the top of the home page or a room). The same popup has a **Reduce motion** switch. Choices are saved in your browser and applied before the first paint, so there is no flash. The waveform guide board follows the theme; the pink waveform, orange pitch line and cyan live mic stay the same.
@@ -74,6 +75,7 @@ Useful commands:
 | `npm run dev` | Runs the API server (`:3000`) and Vite dev server (`:5173`) together with hot reload. Open `http://localhost:5173`. |
 | `npm run build` | Type-checks the client (`tsc --noEmit`) and builds `dist/`. |
 | `npm start` | Runs the production server on `PORT` (default `3000`). |
+| `npm run pack -- <video>` | Optional AI Clip Packer CLI: turns a raw video into a ready-to-use clip package (MP4 + script JSON in a zip) for `clips/`. Needs ffmpeg and a Deepgram key — see [Clip Packer](#-clip-packer-ai-cli-optional). |
 | `npm test` | Runs the server + game-flow test suites (Node test runner). |
 | `npm run test:e2e` | Optional browser end-to-end test with two players using your local Chrome + a fake microphone (see [Testing](#-testing)). |
 | `npm run qa:capture` | Optional visual QA pass: drives several scenarios (desktop + 390px phone) and saves screenshots to `/tmp/dubparty-qa` (set `QA_DIR` to change, `ONLY="<text>"` to run one scenario). |
@@ -150,6 +152,11 @@ docker run -d --name dub-party -p 3000:3000 \
 | `DISCORD_GUILD_ID` | — | Optional server (guild) id. Registers `/dub` in that server immediately and uses it for server nicknames/avatars. |
 | `DISCORD_BOT_DISABLED` | — | Set to `1` to keep this server process from starting the bot (for example when the bot runs elsewhere) while `/api/discord/room` stays available. |
 | `INTERNAL_URL` | `http://127.0.0.1:$PORT` | Where the bot process reaches the Dub Party server. |
+| `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary used for talk-part detection and the Clip Packer (the Docker image already has it). |
+| `DEEPGRAM_API_KEY` | — | **Clip Packer CLI only.** Deepgram key for speech-to-text with speakers. The server ignores it. |
+| `PACK_LLM_KEY` | `OPENAI_API_KEY` | **Clip Packer CLI only.** Optional key for an OpenAI-compatible chat model (best-part pick + clip metadata). |
+| `PACK_LLM_URL` | `https://api.openai.com/v1/chat/completions` | **Clip Packer CLI only.** Chat completions endpoint. |
+| `PACK_LLM_MODEL` | `gpt-4o-mini` | **Clip Packer CLI only.** Chat model name. |
 
 Client dev-only variable: `VITE_SERVER_URL` (default `http://localhost:3000`) — where the Vite dev server proxies `/api`, `/uploads`, `/clips` and `/socket.io`.
 
@@ -241,6 +248,58 @@ Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; fo
 
 ---
 
+## 📦 Clip Packer (AI CLI, optional)
+
+Turn a raw video into a ready-to-use Dub Party clip package on your own computer:
+
+```bash
+npm run pack -- path/to/video.mp4
+```
+
+It runs outside the server (the Pi and the Docker image do not need it). It uses `ffmpeg`/`ffprobe`, a **Deepgram** key for speech-to-text with speaker separation, and optionally an **OpenAI-compatible chat model** for the smart parts:
+
+1. **Reads the audio** with ffmpeg (mono 16 kHz, small upload).
+2. **Transcribes and separates speakers** with Deepgram (word-level timings and speaker labels).
+3. **Picks the best part** — if the video is longer than 2:30 (or you pass `--cut`), the AI picks the most entertaining self-contained exchange of about 90 seconds. Cut it yourself with `--start` / `--end`. Without an LLM key it keeps the busiest speech window.
+4. **Writes the script** — natural subtitle lines (one speaker per line, at most 40 lines and 8 characters) with word-accurate timings, plus an AI title, tagline, emoji, character names/emojis/colours and cleaned subtitles. Without an LLM key it uses the filename and "Speaker 1/2…".
+5. **Makes the video game-ready** — H.264 MP4 (max 1280×720, even dimensions, `faststart`) with AAC stereo audio normalised to −16 LUFS, at most 2:30 long and under 120 MB. The original voices and background stay in the clip audio, so unrecorded lines keep the original sound at the premiere.
+6. **Packs it** into:
+
+```
+packed/
+  <slug>.zip          ← <slug>.mp4 + <slug>.json at the root (unzip straight into clips/)
+  <slug>/
+    <slug>.mp4
+    <slug>.json
+```
+
+Add `--clips clips` to copy the MP4 and JSON straight into your `clips/` folder, ready for a party.
+
+```bash
+# Pack a short clip as it is
+npm run pack -- funny-scene.mp4
+
+# Let AI pick the best ~60 seconds of a long recording, and install it into clips/
+npm run pack -- long-recording.mkv --cut --length 60 --clips clips
+
+# Cut a part yourself and skip the LLM
+npm run pack -- video.mp4 --start 12 --end 47 --no-llm
+
+# Use a fixed file name
+npm run pack -- video.mp4 --name rooftop-talk
+```
+
+Run `npm run pack -- --help` for all options (`--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`).
+
+**Setup:**
+- Install `ffmpeg` (it includes `ffprobe`), or set `FFMPEG_PATH` / `FFPROBE_PATH`.
+- Get a Deepgram API key at <https://console.deepgram.com/> and put `DEEPGRAM_API_KEY=...` in your local `.env` (or your shell). Deepgram has a free credit tier; check their current pricing before using long videos.
+- Optional: set `PACK_LLM_KEY=...` for an OpenAI-compatible chat model (`PACK_LLM_URL` defaults to OpenAI's `/v1/chat/completions`, `PACK_LLM_MODEL` defaults to `gpt-4o-mini`); `OPENAI_API_KEY` also works. With `--no-llm` or no key, the packer still uses Deepgram for text and timings.
+
+**Privacy & rights:** when you run the packer, the extracted audio goes to Deepgram and the transcript goes to the LLM provider you configure. The Dub Party server itself sends nothing. Only pack videos you have the right to share. Keep the generated `.json` together with its `.mp4` — the game needs both, and you can still edit the script in Clip Maker.
+
+---
+
 ## 🧱 Project structure
 
 ```
@@ -253,6 +312,9 @@ Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; fo
 ├── clips/
 │   ├── README.md       How the clips folder works (video + script JSON format)
 │   └── *.mp4/*.json    Your video clips and their scripts (empty by default)
+├── tools/
+│   ├── pack-clip.mjs   Clip Packer CLI: ffmpeg + Deepgram + optional LLM → clip package (MP4 + JSON + zip)
+│   └── pack-lib.mjs    Pure helpers for the packer (line timing, speaker limits, cut choice, ZIP writer)
 ├── src/
 │   ├── pages/          Home, Room (join gate + phase router), Maker (Clip Maker / script editor)
 │   ├── components/     Lobby, Recorder, LineGuide (waveform + pitch canvas), GreenRoom, Premiere,
@@ -266,6 +328,8 @@ Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; fo
 ├── tests/
 │   ├── party-flow.test.mjs   Full multiplayer round, In Turns, solo (real server + socket.io clients)
 │   ├── clips-api.test.mjs    Health, folder clips + library API, Discord bot API, upload/publish/delete lifecycle
+│   ├── speech.test.mjs       Talk-part detector tests (synthetic bursts + ffmpeg integration)
+│   ├── pack-clip.test.mjs    Clip Packer unit tests + CLI end-to-end with mock AI servers and ffmpeg
 │   ├── helpers.mjs           Test server spawner + socket peer helper
 │   └── e2e.mjs               Optional two-browser Playwright smoke test (system Chrome)
 ├── Dockerfile · docker-compose.yml · .env.example
@@ -288,7 +352,7 @@ Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; fo
 ## 🧪 Testing
 
 ```bash
-npm test          # 9 tests: multiplayer flow, clips folder + library API, Discord bot API, uploads
+npm test          # server + game flow, clips folder + library API, talk detection, Clip Packer
 ```
 
 `npm test` spawns real server processes on free ports with temporary data folders and a temporary `clips/` folder (two fixture videos), and drives them with `socket.io-client`: it plays a complete two-player round (auto-cast, manual Versus cast, take upload/star/delete, Reaction Duel, two premiere passes, voting, tie results, Dub Score with the starred take, next round), an In Turns round (turn gating, retake limits) and a solo run, plus the clips folder scan/script-save API, the community clip lifecycle and permission checks, and `tests/speech.test.mjs` checks the talk-part detector on synthetic speech bursts (and with real ffmpeg when it is installed).
@@ -312,6 +376,7 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 - **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 8 characters and 40 lines per custom clip, 500 custom clips.
 - **Single instance only.** Rooms live in one process's memory, so do not run multiple replicas behind a load balancer without sticky sessions / shared state. One Node process comfortably hosts many parties at once.
 - **Takes are not persisted** — they are dropped when a round ends, the room closes, or the server restarts. Community clips and uploads survive restarts because they live in `DATA_DIR`.
+- **Clip Packer CLI is opt-in:** it only runs when you start it yourself with `npm run pack`. It sends the clip audio to Deepgram and (if an LLM key is set) the transcript to your configured chat provider. The server never calls either service.
 - **Moderation is yours:** if you run a public server, you are responsible for the videos people upload and the content of parties. `DATA_DIR` should be backed up if you care about the community library.
 - **HTTPS is required** for microphone recording on any non-localhost origin.
 
