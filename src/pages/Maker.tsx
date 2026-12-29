@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type { Clip } from '../types';
 import { toast } from '../lib/toast';
-import { getOwnerToken, cls, formatTime, plural } from '../lib/util';
+import { getOwnerToken, cls, formatTime, plural, reducedMotionActive } from '../lib/util';
 import { EmojiPicker } from '../components/Bits';
 
 type Props = { navigate: (to: string) => void; profile: { name: string } };
@@ -320,7 +320,7 @@ export function Maker({ navigate, profile }: Props) {
         }
       })();
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: reducedMotionActive() ? 'auto' : 'smooth' });
   };
 
   const changeVideo = () => {
@@ -552,7 +552,7 @@ export function Maker({ navigate, profile }: Props) {
       toast(video.filename ? 'Script saved for the clips folder! 🎬' : 'Clip published to the library! 🎬', 'ok');
       void loadCustom();
       void loadFolder();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: reducedMotionActive() ? 'auto' : 'smooth' });
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Something went wrong while saving.', 'err');
     } finally {

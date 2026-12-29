@@ -123,7 +123,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
     if (busy) return;
     if (!profile.name.trim()) {
       nameRef.current?.focus();
-      nameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      nameRef.current?.scrollIntoView({ behavior: reducedMotionActive() ? 'auto' : 'smooth', block: 'center' });
       toast('Pick a stage name first so friends know who is talking.', 'err');
       return;
     }
@@ -198,7 +198,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               characters at the same time, nobody hears anyone else until the big premiere, then the room votes for Best Voice.
             </p>
             <div className="hero-cta">
-              <button type="button" className="btn btn-big btn-pink" onClick={() => document.getElementById('play')?.scrollIntoView({ behavior: 'smooth' })}>
+              <button type="button" className="btn btn-big btn-pink" onClick={() => document.getElementById('play')?.scrollIntoView({ behavior: reducedMotionActive() ? 'auto' : 'smooth' })}>
                 🎉 Start a party
               </button>
               <button type="button" className="btn btn-big btn-cyan" disabled={busy === 'quick'} onClick={() => void run('quick', quickMatch)}>
@@ -357,7 +357,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
                     className={cls('mini-clip', i === heroIdx && 'is-active')}
                     onClick={() => {
                       setHeroIdx(i);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: reducedMotionActive() ? 'auto' : 'smooth' });
                     }}
                     title={`${c.title} · ${formatTime(c.duration)} · ${c.characters.length} roles`}
                   >
