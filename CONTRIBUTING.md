@@ -57,4 +57,4 @@ Open an issue with: what you did, what you expected, what happened, your browser
 
 ## Security
 
-Please report security problems privately to the maintainers rather than in a public issue. Note that Dub Party has no accounts and runs no third-party services; the main risks are around uploaded content and hosting configuration.
+Please report security problems privately to the maintainers rather than in a public issue — see [SECURITY.md](SECURITY.md) for how. Note that Dub Party has no accounts and runs no third-party services by default; the main risks are around uploaded content and hosting configuration.

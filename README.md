@@ -310,6 +310,8 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 
 Ideas, bug reports and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, coding conventions and what to run before opening a PR. Good first areas: accessibility polish, extra languages, more mini-games, Discord bot polish, and hosting guides.
 
+**Found a security problem?** Please do not open a public issue. Use GitHub's private report form from the [Security tab](https://github.com/ttsimonerd/FOSS-Dub-Party/security) — see [SECURITY.md](SECURITY.md) for details.
+
 ---
 
 ## 📜 Credits & disclaimer
