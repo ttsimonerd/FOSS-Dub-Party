@@ -292,6 +292,19 @@ export function Lobby({ room, me, isHost }: Props) {
                       );
                     })}
                   </div>
+                  {isHost && picked && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-yellow cast-pick"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleRole(c.id, picked);
+                        setPicked(null);
+                      }}
+                    >
+                      Cast {playerById(room, picked)?.name || 'player'} here
+                    </button>
+                  )}
                 </div>
               );
             })}

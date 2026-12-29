@@ -2208,6 +2208,10 @@ input[type='checkbox'] {
   cursor: pointer;
 }
 
+.cast-pick {
+  align-self: flex-start;
+}
+
 .cast-card.is-dragover {
   background: color-mix(in srgb, var(--gold) 8%, transparent);
   border-color: var(--gold);
