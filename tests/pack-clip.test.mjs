@@ -19,8 +19,9 @@ import {
   titleFromFilename,
   toTimedLines,
   wordsFromDeepgram,
+  wordsFromWhisperX,
 } from '../tools/pack-lib.mjs';
-import { parseArgs } from '../tools/pack-clip.mjs';
+import { parseArgs, resolveConfig } from '../tools/pack-clip.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'pack-clip.mjs');
@@ -169,6 +170,110 @@ test('wordsFromDeepgram reads channel words and falls back to utterances', () =>
   assert.equal(wordsFromDeepgram({ results: {} }).length, 0);
 });
 
+test('wordsFromWhisperX reads local WhisperX words and maps speaker labels', () => {
+  const wx = {
+    segments: [
+      {
+        start: 0.3,
+        end: 1.5,
+        speaker: 'SPEAKER_00',
+        text: ' Hey what is that?',
+        words: [
+          { word: ' Hey', start: 0.3, end: 0.6, score: 0.9, speaker: 'SPEAKER_00' },
+          { word: ' what', start: 0.6, end: 0.9, speaker: 'SPEAKER_00' },
+          { word: ' is', start: 0.9, end: 1.1, speaker: 'SPEAKER_00' },
+          { word: ' that?', start: 1.1, end: 1.5, speaker: 'SPEAKER_00' },
+        ],
+      },
+      {
+        start: 1.9,
+        end: 3.2,
+        speaker: 'SPEAKER_01',
+        text: ' That is my sandwich.',
+        // Words without their own speaker use the segment speaker.
+        words: [
+          { word: ' That', start: 1.9, end: 2.2 },
+          { word: ' is', start: 2.2, end: 2.4 },
+          { word: ' my', start: 2.4, end: 2.6 },
+          { word: ' sandwich.', start: 2.6, end: 3.2 },
+        ],
+      },
+      { start: 5.0, end: 5.8, speaker: 'SPEAKER_00', text: ' One more!' },
+    ],
+    word_segments: [{ word: 'duplicate', start: 6, end: 6.5, speaker: 'SPEAKER_00' }],
+  };
+  const words = wordsFromWhisperX(wx);
+  assert.equal(words.length, 9);
+  assert.deepEqual(words.slice(0, 4).map((w) => w.speaker), [0, 0, 0, 0]);
+  assert.deepEqual(words.slice(4, 8).map((w) => w.speaker), [1, 1, 1, 1]);
+  assert.equal(words[0].text, 'Hey');
+  assert.equal(words[8].speaker, 0);
+  const lines = linesFromWords(words);
+  assert.deepEqual(lines.map((l) => l.text), ['Hey what is that?', 'That is my sandwich.', 'One more!']);
+  assert.deepEqual(lines.map((l) => l.speaker), [0, 1, 0]);
+
+  const noSpeakers = wordsFromWhisperX({ segments: [{ start: 0, end: 1.2, text: 'Just one voice' }] });
+  assert.equal(noSpeakers.length, 1);
+  assert.equal(noSpeakers[0].text, 'Just one voice');
+  assert.equal(noSpeakers[0].speaker, 0);
+  assert.deepEqual(wordsFromWhisperX({}), []);
+});
+
+test('resolveConfig picks local AI with --local and respects env overrides', () => {
+  const local = resolveConfig(parseArgs(['video.mp4', '--local']), {});
+  assert.equal(local.stt, 'whisperx');
+  assert.equal(local.whisperx.model, 'medium');
+  assert.equal(local.whisperx.diarize, false);
+  assert.equal(local.llm.url, 'http://127.0.0.1:11434/v1/chat/completions');
+  assert.equal(local.llm.model, 'qwen2.5:7b');
+  assert.equal(local.llm.key, '');
+  assert.equal(local.llm.local, true);
+
+  const cloud = resolveConfig(parseArgs(['video.mp4']), { DEEPGRAM_API_KEY: 'dg', PACK_LLM_KEY: 'oa' });
+  assert.equal(cloud.stt, 'deepgram');
+  assert.equal(cloud.deepgram.key, 'dg');
+  assert.equal(cloud.deepgram.model, 'nova-3');
+  assert.equal(cloud.llm.url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(cloud.llm.model, 'gpt-4o-mini');
+  assert.equal(cloud.llm.key, 'oa');
+  assert.equal(cloud.llm.local, false);
+
+  // No cloud key: try local WhisperX automatically, no LLM unless configured.
+  const autoLocal = resolveConfig(parseArgs(['video.mp4']), {});
+  assert.equal(autoLocal.stt, 'whisperx');
+  assert.equal(autoLocal.llm, null);
+
+  const hf = resolveConfig(parseArgs(['video.mp4', '--local']), { HF_TOKEN: 'hf_x' });
+  assert.equal(hf.whisperx.diarize, true);
+
+  const mixed = resolveConfig(parseArgs(['video.mp4', '--local', '--no-diarize', '--whisper-model', 'large-v3']), {
+    HF_TOKEN: 'hf_x',
+    PACK_LLM_URL: 'http://localhost:11434/v1/chat/completions',
+    PACK_LLM_MODEL: 'llama3.1:8b',
+  });
+  assert.equal(mixed.stt, 'whisperx');
+  assert.equal(mixed.whisperx.model, 'large-v3');
+  assert.equal(mixed.whisperx.diarize, false);
+  assert.equal(mixed.llm.url, 'http://localhost:11434/v1/chat/completions');
+  assert.equal(mixed.llm.model, 'llama3.1:8b');
+  assert.equal(mixed.llm.local, true);
+
+  // --local wins over a cloud Deepgram key, unless --stt says otherwise.
+  const forceLocal = resolveConfig(parseArgs(['video.mp4', '--local']), { DEEPGRAM_API_KEY: 'dg' });
+  assert.equal(forceLocal.stt, 'whisperx');
+  const forceCloud = resolveConfig(parseArgs(['video.mp4', '--local', '--stt', 'deepgram']), { DEEPGRAM_API_KEY: 'dg' });
+  assert.equal(forceCloud.stt, 'deepgram');
+
+  // A keyless local URL is enough to enable the LLM.
+  const localUrl = resolveConfig(parseArgs(['video.mp4']), { PACK_LLM_URL: 'http://127.0.0.1:11434/v1/chat/completions' });
+  assert.equal(localUrl.llm.local, true);
+  assert.equal(localUrl.llm.key, '');
+  assert.equal(localUrl.llm.model, 'qwen2.5:7b');
+
+  const noLlm = resolveConfig(parseArgs(['video.mp4', '--local', '--no-llm']), {});
+  assert.equal(noLlm.llm, null);
+});
+
 test('toTimedLines shifts to the cut, pads, removes overlaps and drops lines outside', () => {
   const lines = [
     { speaker: 0, start: 1, end: 2, text: 'one' },
@@ -281,6 +386,14 @@ test('parseArgs validates options', () => {
   assert.equal(opts.name, 'my-clip');
   assert.equal(opts.noLlm, true);
   assert.equal(opts.out, 'packed');
+  const local = parseArgs(['video.mp4', '--local', '--stt', 'WHISPERX', '--whisper-model', 'large-v3', '--no-diarize', '--check']);
+  assert.equal(local.local, true);
+  assert.equal(local.stt, 'whisperx');
+  assert.equal(local.whisperModel, 'large-v3');
+  assert.equal(local.noDiarize, true);
+  assert.equal(local.check, true);
+  assert.throws(() => parseArgs(['video.mp4', '--stt', 'cloud']), /--stt/);
+  assert.throws(() => parseArgs(['video.mp4', '--diarize', '--no-diarize']), /either --diarize or --no-diarize/);
   assert.throws(() => parseArgs(['video.mp4', '--length', '5']), /--length/);
   assert.throws(() => parseArgs(['video.mp4', '--start', '10', '--end', '5']), /--end/);
   assert.throws(() => parseArgs(['video.mp4', '--bogus']), /Unknown option/);
@@ -476,4 +589,223 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   assert.equal(script2.lines.length, 4); // lines 0.3-1.5, 1.9-3.2, 4.0-5.0 and 5.6-6.2 touch the 1..6 cut
   assert.ok(script2.duration > 4.5 && script2.duration < 5.5, `duration ${script2.duration}`);
   assert.ok(script2.lines[0].start < 0.1, 'first line starts right at the manual cut');
+});
+
+test('CLI --local uses WhisperX and a keyless local LLM (mock server + fake whisperx)', async (t) => {
+  const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+  const ffprobe = process.env.FFPROBE_PATH || 'ffprobe';
+  for (const bin of [ffmpeg, ffprobe]) {
+    const probe = spawnSync(bin, ['-version']);
+    if (probe.error || probe.status !== 0) {
+      t.skip(`${bin} is not available on this machine`);
+      return;
+    }
+  }
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-local-test-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+
+  const input = path.join(work, 'local scene.mp4');
+  const gen = spawnSync(
+    ffmpeg,
+    [
+      '-v', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=24:duration=8',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=8',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '30',
+      '-c:a', 'aac', '-b:a', '64k', '-shortest', input,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(gen.status, 0, `ffmpeg fixture failed: ${gen.stderr}`);
+
+  const argsFile = path.join(work, 'whisperx-args.json');
+  const wxSegments = [
+    {
+      start: 0.3,
+      end: 1.5,
+      speaker: 'SPEAKER_00',
+      text: 'Hey what is that?',
+      words: [
+        { word: ' Hey', start: 0.3, end: 0.6, speaker: 'SPEAKER_00' },
+        { word: ' what', start: 0.6, end: 0.9, speaker: 'SPEAKER_00' },
+        { word: ' is', start: 0.9, end: 1.1, speaker: 'SPEAKER_00' },
+        { word: ' that?', start: 1.1, end: 1.5, speaker: 'SPEAKER_00' },
+      ],
+    },
+    {
+      start: 1.9,
+      end: 3.2,
+      speaker: 'SPEAKER_01',
+      text: 'That is my sandwich.',
+      words: [
+        { word: ' That', start: 1.9, end: 2.2 },
+        { word: ' is', start: 2.2, end: 2.4 },
+        { word: ' my', start: 2.4, end: 2.6 },
+        { word: ' sandwich.', start: 2.6, end: 3.2 },
+      ],
+    },
+    {
+      start: 4.0,
+      end: 5.0,
+      speaker: 'SPEAKER_00',
+      text: 'Give it back!',
+      words: [
+        { word: ' Give', start: 4.0, end: 4.3, speaker: 'SPEAKER_00' },
+        { word: ' it', start: 4.3, end: 4.5, speaker: 'SPEAKER_00' },
+        { word: ' back!', start: 4.5, end: 5.0, speaker: 'SPEAKER_00' },
+      ],
+    },
+    {
+      start: 5.6,
+      end: 6.2,
+      speaker: 'SPEAKER_01',
+      text: 'Never!',
+      words: [{ word: ' Never!', start: 5.6, end: 6.2, speaker: 'SPEAKER_01' }],
+    },
+  ];
+  const wxJson = JSON.stringify({ segments: wxSegments, language: 'en' });
+  const fakeWhisperx = path.join(work, 'fake-whisperx.mjs');
+  fs.writeFileSync(
+    fakeWhisperx,
+    `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify({ args, hfToken: process.env.HF_TOKEN || '' }));
+if (args.includes('--help')) process.exit(0);
+const outDir = args[args.indexOf('--output_dir') + 1];
+const input = args[0];
+const base = path.basename(input, path.extname(input));
+fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
+`,
+    'utf8',
+  );
+  fs.chmodSync(fakeWhisperx, 0o755);
+
+  const requests = { chat: 0, listen: 0, auth: [], bodies: [] };
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'qwen2.5:7b' }, { id: 'llama3.1:8b:latest' }] }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+        requests.chat++;
+        requests.auth.push(req.headers.authorization ?? null);
+        const payload = JSON.parse(body.toString('utf8'));
+        requests.bodies.push(payload);
+        const user = String(payload.messages?.find((m) => m.role === 'user')?.content || '');
+        const answer = user.includes('"start_index"')
+          ? { start_index: 2, end_index: 3 }
+          : {
+              title: 'Local Sandwich',
+              tagline: 'No cloud was harmed',
+              emoji: '🏠',
+              characters: [
+                { speaker: 1, name: 'Gina', emoji: '😤', color: '#ffd23f' },
+                { speaker: 2, name: 'Gus', emoji: '😎', color: '#35d4f0' },
+              ],
+              lines: [
+                { i: 0, text: 'Give it back!' },
+                { i: 1, text: 'Never!' },
+              ],
+            };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(answer) } }] }),
+        );
+        return;
+      }
+      if (req.url?.startsWith('/v1/listen')) {
+        requests.listen++;
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ err_msg: 'Deepgram must not be called in local mode' }));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const env = {
+    ...process.env,
+    DEEPGRAM_API_KEY: '',
+    PACK_LLM_KEY: '',
+    OPENAI_API_KEY: '',
+    PACK_LLM_URL: `${base}/v1/chat/completions`,
+    PACK_LLM_MODEL: 'qwen2.5:7b',
+    WHISPERX_PATH: fakeWhisperx,
+    WHISPERX_DEVICE: '',
+    WHISPERX_COMPUTE_TYPE: '',
+    HF_TOKEN: 'hf_test_token',
+    FFMPEG_PATH: ffmpeg,
+    FFPROBE_PATH: ffprobe,
+  };
+
+  const outDir = path.join(work, 'packed-local');
+  const clipsDir = path.join(work, 'clips-local');
+  const run = await runCli(
+    [input, '--local', '--cut', '--length', '10', '--whisper-model', 'small', '--out', outDir, '--clips', clipsDir],
+    env,
+  );
+  assert.equal(run.status, 0, `CLI failed:\n${run.stdout}\n${run.stderr}`);
+  assert.match(run.stdout, /local WhisperX \(small\)/);
+  assert.match(run.stdout, /Ollama \(qwen2\.5:7b\)/);
+
+  assert.equal(requests.listen, 0, 'local mode must not call Deepgram');
+  const argsInfo = JSON.parse(fs.readFileSync(argsFile, 'utf8'));
+  assert.equal(argsInfo.hfToken, 'hf_test_token');
+  assert.ok(argsInfo.args[0].endsWith('audio.wav'), `whisperx should get a WAV file, got ${argsInfo.args[0]}`);
+  assert.ok(argsInfo.args.includes('--diarize'), 'HF_TOKEN should turn on speaker separation');
+  assert.equal(argsInfo.args[argsInfo.args.indexOf('--model') + 1], 'small');
+  assert.equal(argsInfo.args[argsInfo.args.indexOf('--language') + 1], 'en');
+  assert.equal(argsInfo.args[argsInfo.args.indexOf('--output_format') + 1], 'json');
+  assert.ok(!argsInfo.args.includes('--device'), 'no device flag when none is set');
+
+  assert.equal(requests.chat, 2);
+  assert.deepEqual(requests.auth, [null, null], 'local Ollama calls need no API key');
+  assert.equal(requests.bodies[0].model, 'qwen2.5:7b');
+
+  const slug = 'local-sandwich';
+  const jsonPath = path.join(outDir, slug, `${slug}.json`);
+  assert.ok(fs.existsSync(path.join(outDir, slug, `${slug}.mp4`)));
+  assert.ok(fs.existsSync(path.join(outDir, `${slug}.zip`)));
+  assert.ok(fs.existsSync(path.join(clipsDir, `${slug}.json`)));
+  const script = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  assert.equal(script.title, 'Local Sandwich');
+  assert.equal(script.emoji, '🏠');
+  assert.deepEqual(script.characters.map((c) => c.name), ['Gina', 'Gus']);
+  assert.deepEqual(script.lines.map((l) => l.text), ['Give it back!', 'Never!']);
+  assert.deepEqual(script.lines.map((l) => l.characterId), ['c1', 'c2']);
+  assert.ok(script.lines[0].start >= 0.2 && script.lines[0].start <= 0.5);
+  assert.ok(script.duration > 2.7 && script.duration < 3.4, `duration ${script.duration}`);
+
+  // --check reports the local stack as ready without needing a video.
+  const check = await runCli(['--local', '--check'], env);
+  assert.equal(check.status, 0, `check failed:\n${check.stdout}\n${check.stderr}`);
+  assert.match(check.stdout, /WhisperX: found/);
+  assert.match(check.stdout, /HF_TOKEN set/);
+  assert.match(check.stdout, /Local LLM is reachable and "qwen2\.5:7b" is installed/);
+  assert.match(check.stdout, /Transcription backend: whisperx/);
+
+  // --no-diarize passes no --diarize flag to WhisperX.
+  fs.rmSync(argsFile, { force: true });
+  const out2 = path.join(work, 'packed-nodiar');
+  const run2 = await runCli(
+    [input, '--local', '--start', '1', '--end', '6', '--no-llm', '--no-diarize', '--out', out2],
+    env,
+  );
+  assert.equal(run2.status, 0, `CLI failed:\n${run2.stdout}\n${run2.stderr}`);
+  const args2 = JSON.parse(fs.readFileSync(argsFile, 'utf8')).args;
+  assert.ok(!args2.includes('--diarize'));
+  assert.match(run2.stdout, /Speaker separation is off/);
+  assert.equal(requests.chat, 2, '--no-llm must not call the LLM');
 });

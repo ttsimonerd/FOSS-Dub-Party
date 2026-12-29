@@ -29,6 +29,7 @@ import {
   titleFromFilename,
   toTimedLines,
   wordsFromDeepgram,
+  wordsFromWhisperX,
 } from './pack-lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,8 +65,10 @@ Turn a raw video into a ready-to-use Dub Party clip package:
 
 Usage:
   npm run pack -- <video> [options]
+  npm run pack -- --check              (show which AI backends are ready)
 
 Options:
+  --local               Use local AI: WhisperX for speech, local Ollama for the LLM
   --cut                 Let AI pick the best part, even if the video is under 2:30
   --length <seconds>    Target length for the picked part (10–150, default 90)
   --start <seconds>     Cut from this time (skips AI part picking)
@@ -74,20 +77,24 @@ Options:
   --clips <dir>         Also copy the MP4 + JSON into this clips folder
   --name <slug>         File name for the clip (default: from the title)
   --lang <code>         Spoken language for transcription (default: en)
+  --stt <backend>       Speech-to-text backend: deepgram or whisperx
   --model <model>       Deepgram model (default: nova-3)
+  --whisper-model <m>   Local WhisperX model (default: medium; large-v3 needs ~8 GB VRAM)
+  --diarize             Force local speaker separation (needs HF_TOKEN)
+  --no-diarize          Skip local speaker separation (all lines -> one character)
   --no-llm              Skip the LLM step (no AI title/names/best cut)
+  --check               Check ffmpeg, Deepgram, WhisperX, HF token and the LLM endpoint
   -h, --help            Show this help
 
 Environment (or .env in the repo root):
-  DEEPGRAM_API_KEY      Required. Speech-to-text with speakers (Deepgram).
-  PACK_LLM_KEY          Optional. Key for an OpenAI-compatible chat model
-                        (falls back to OPENAI_API_KEY).
-  PACK_LLM_URL          Default: https://api.openai.com/v1/chat/completions
-  PACK_LLM_MODEL        Default: gpt-4o-mini
-  FFMPEG_PATH           ffmpeg binary (default: ffmpeg)
-  FFPROBE_PATH          ffprobe binary (default: ffprobe)
-  DEEPGRAM_BASE_URL     Default: https://api.deepgram.com
-  DEEPGRAM_MODEL        Default: nova-3
+  Cloud:   DEEPGRAM_API_KEY, PACK_LLM_KEY (or OPENAI_API_KEY), PACK_LLM_URL, PACK_LLM_MODEL
+  Local:   WHISPERX_PATH (default: whisperx), WHISPERX_MODEL (default: medium),
+           WHISPERX_DEVICE (cuda/cpu), WHISPERX_COMPUTE_TYPE (e.g. float16),
+           HF_TOKEN (needed for speaker separation with pyannote)
+  Other:   PACK_STT (deepgram|whisperx), DEEPGRAM_BASE_URL, DEEPGRAM_MODEL,
+           FFMPEG_PATH, FFPROBE_PATH
+  With --local and no PACK_LLM_URL, the LLM defaults to Ollama at
+  http://127.0.0.1:11434/v1/chat/completions with model qwen2.5:7b (no key needed).
 `;
 }
 
@@ -102,8 +109,14 @@ export function parseArgs(argv) {
     length: undefined,
     cut: false,
     noLlm: false,
+    local: false,
+    stt: undefined,
+    whisperModel: undefined,
+    diarize: false,
+    noDiarize: false,
+    check: false,
     lang: 'en',
-    model: process.env.DEEPGRAM_MODEL || 'nova-3',
+    model: undefined,
     help: false,
   };
   const takeValue = (flag, i) => {
@@ -129,11 +142,17 @@ export function parseArgs(argv) {
     if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--cut') opts.cut = true;
     else if (arg === '--no-llm') opts.noLlm = true;
+    else if (arg === '--local') opts.local = true;
+    else if (arg === '--diarize') opts.diarize = true;
+    else if (arg === '--no-diarize') opts.noDiarize = true;
+    else if (arg === '--check') opts.check = true;
     else if (arg === '--out') opts.out = val();
     else if (arg === '--clips') opts.clips = val();
     else if (arg === '--name') opts.name = val();
     else if (arg === '--lang') opts.lang = val();
+    else if (arg === '--stt') opts.stt = val().toLowerCase();
     else if (arg === '--model') opts.model = val();
+    else if (arg === '--whisper-model') opts.whisperModel = val();
     else if (arg === '--start' || arg === '--end' || arg === '--length') {
       const n = Number(val());
       if (!Number.isFinite(n) || n < 0) throw new Error(`${arg} needs a number of seconds.`);
@@ -150,7 +169,75 @@ export function parseArgs(argv) {
   }
   if (opts.out !== undefined && !String(opts.out).trim()) throw new Error('--out needs a folder.');
   if (opts.clips !== undefined && !String(opts.clips).trim()) throw new Error('--clips needs a folder.');
+  if (opts.stt && !['deepgram', 'whisperx'].includes(opts.stt)) {
+    throw new Error('--stt must be deepgram or whisperx.');
+  }
+  if (opts.diarize && opts.noDiarize) throw new Error('Use either --diarize or --no-diarize, not both.');
   return opts;
+}
+
+/**
+ * Decide which speech-to-text backend and LLM to use from CLI options + env vars.
+ * `--local` picks WhisperX and a local Ollama LLM by default; explicit env vars win.
+ */
+export function resolveConfig(opts = {}, env = process.env) {
+  const ffmpeg = env.FFMPEG_PATH || 'ffmpeg';
+  const ffprobe = env.FFPROBE_PATH || 'ffprobe';
+  const wantLocal = Boolean(opts.local);
+  const explicitStt = opts.stt || env.PACK_STT || '';
+  const stt = (explicitStt || (wantLocal ? 'whisperx' : env.DEEPGRAM_API_KEY ? 'deepgram' : 'whisperx')).toLowerCase();
+  if (!['deepgram', 'whisperx'].includes(stt)) {
+    throw new Error(`Unknown speech-to-text backend "${stt}". Use deepgram or whisperx.`);
+  }
+
+  const deepgram = {
+    key: env.DEEPGRAM_API_KEY || '',
+    base: (env.DEEPGRAM_BASE_URL || 'https://api.deepgram.com').replace(/\/+$/, ''),
+    model: opts.model || env.DEEPGRAM_MODEL || 'nova-3',
+  };
+
+  const hfToken = env.HF_TOKEN || env.HUGGINGFACE_TOKEN || env.HUGGING_FACE_HUB_TOKEN || '';
+  const wantSpeakers = !opts.noDiarize;
+  const whisperx = {
+    path: env.WHISPERX_PATH || 'whisperx',
+    model: opts.whisperModel || env.WHISPERX_MODEL || 'medium',
+    device: env.WHISPERX_DEVICE || '',
+    computeType: env.WHISPERX_COMPUTE_TYPE || '',
+    hfToken,
+    wantSpeakers,
+    diarize: wantSpeakers && (Boolean(hfToken) || Boolean(opts.diarize)),
+  };
+
+  const isLocalUrl = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/i.test(u || '');
+  const url = env.PACK_LLM_URL || '';
+  const key = env.PACK_LLM_KEY || env.OPENAI_API_KEY || '';
+  let llm = null;
+  if (!opts.noLlm) {
+    if (url) {
+      llm = {
+        url,
+        key,
+        model: env.PACK_LLM_MODEL || (wantLocal || isLocalUrl(url) ? 'qwen2.5:7b' : 'gpt-4o-mini'),
+        local: isLocalUrl(url),
+      };
+    } else if (wantLocal) {
+      llm = {
+        url: 'http://127.0.0.1:11434/v1/chat/completions',
+        key,
+        model: env.PACK_LLM_MODEL || 'qwen2.5:7b',
+        local: true,
+      };
+    } else if (key) {
+      llm = {
+        url: 'https://api.openai.com/v1/chat/completions',
+        key,
+        model: env.PACK_LLM_MODEL || 'gpt-4o-mini',
+        local: false,
+      };
+    }
+  }
+
+  return { ffmpeg, ffprobe, stt, deepgram, whisperx, llm, lang: opts.lang || 'en' };
 }
 
 // ------------------------------------------------------------------ ffmpeg helpers
@@ -201,37 +288,126 @@ function probeVideo(file, ffprobe) {
   };
 }
 
-/** Extract small mono 16 kHz audio for speech-to-text (MP3, with WAV fallback). */
-function extractAudio(input, tmpDir, ffmpeg) {
+/** Extract small mono 16 kHz audio for speech-to-text. Cloud gets MP3, WhisperX gets WAV. */
+function extractAudio(input, tmpDir, ffmpeg, { preferWav = false } = {}) {
   const run = (args) =>
     spawnSync(ffmpeg, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-
-  const mp3 = path.join(tmpDir, 'audio.mp3');
-  let res = run([
-    '-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000',
-    '-c:a', 'libmp3lame', '-b:a', '48k', mp3,
-  ]);
-  if (res.error) {
-    if (res.error.code === 'ENOENT') {
-      throw new Error('ffmpeg was not found. Install ffmpeg or set FFMPEG_PATH.');
+  const checkError = (res) => {
+    if (res.error) {
+      if (res.error.code === 'ENOENT') {
+        throw new Error('ffmpeg was not found. Install ffmpeg or set FFMPEG_PATH.');
+      }
+      throw res.error;
     }
-    throw res.error;
+  };
+  const mp3 = path.join(tmpDir, 'audio.mp3');
+  const wav = path.join(tmpDir, 'audio.wav');
+  const runMp3 = () =>
+    run([
+      '-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000',
+      '-c:a', 'libmp3lame', '-b:a', '48k', mp3,
+    ]);
+  const runWav = () =>
+    run([
+      '-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000',
+      '-c:a', 'pcm_s16le', wav,
+    ]);
+  const has = (file) => fs.existsSync(file) && fs.statSync(file).size > 0;
+
+  if (preferWav) {
+    let res = runWav();
+    checkError(res);
+    if (res.status === 0 && has(wav)) return { file: wav, mime: 'audio/wav', size: fs.statSync(wav).size };
   }
-  if (res.status === 0 && fs.existsSync(mp3) && fs.statSync(mp3).size > 0) {
+
+  let res = runMp3();
+  checkError(res);
+  if (res.status === 0 && has(mp3)) {
     return { file: mp3, mime: 'audio/mpeg', size: fs.statSync(mp3).size };
   }
 
-  const wav = path.join(tmpDir, 'audio.wav');
-  res = run([
-    '-v', 'error', '-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000',
-    '-c:a', 'pcm_s16le', wav,
-  ]);
-  if (res.status !== 0 || !fs.existsSync(wav) || !fs.statSync(wav).size) {
+  res = runWav();
+  if (res.status !== 0 || !has(wav)) {
     throw new Error(
       `ffmpeg could not read audio from the video: ${(res.stderr || '').trim().slice(0, 300) || 'unknown error'}`,
     );
   }
   return { file: wav, mime: 'audio/wav', size: fs.statSync(wav).size };
+}
+
+function tailError(res) {
+  return (res?.stderr || res?.stdout || '')
+    .trim()
+    .split(/\r?\n/)
+    .slice(-3)
+    .join(' | ')
+    .slice(0, 320);
+}
+
+function whisperxMissingError() {
+  return new Error(
+    'WhisperX was not found (local speech-to-text). Install it with pip (see README › Clip Packer › Local AI) or set WHISPERX_PATH. Set DEEPGRAM_API_KEY to use the cloud service instead.',
+  );
+}
+
+/** Transcribe locally with WhisperX (word timestamps + optional pyannote speaker separation). */
+function runWhisperx(audio, tmpDir, cfg, log) {
+  const wx = cfg.whisperx;
+  const outDir = path.join(tmpDir, 'whisperx');
+  fs.mkdirSync(outDir, { recursive: true });
+  const env = { ...process.env };
+  if (wx.hfToken) env.HF_TOKEN = wx.hfToken;
+
+  if (!wx.wantSpeakers) log('   Speaker separation is off — all lines go to one character.');
+  else if (!wx.diarize) {
+    log('   No HF_TOKEN (or --diarize): speakers are not separated — all lines go to one character.');
+  }
+
+  const baseArgs = [audio.file, '--model', wx.model, '--output_format', 'json', '--output_dir', outDir];
+  if (cfg.lang) baseArgs.push('--language', cfg.lang);
+  if (wx.device) baseArgs.push('--device', wx.device);
+  if (wx.computeType) baseArgs.push('--compute_type', wx.computeType);
+
+  const run = (withDiarize) =>
+    spawnSync(wx.path, withDiarize ? [...baseArgs, '--diarize'] : baseArgs, {
+      encoding: 'utf8',
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+
+  let res = null;
+  if (wx.diarize) {
+    res = run(true);
+    if (res.error?.code === 'ENOENT') throw whisperxMissingError();
+    if (res.error) throw res.error;
+    if (res.status !== 0) {
+      log(`   Speaker separation failed; retrying without it. WhisperX said: ${tailError(res) || 'unknown error'}`);
+      // Clear any partial output from the failed run before the retry.
+      fs.rmSync(outDir, { recursive: true, force: true });
+      fs.mkdirSync(outDir, { recursive: true });
+      res = null;
+    }
+  }
+  if (!res) {
+    res = run(false);
+    if (res.error?.code === 'ENOENT') throw whisperxMissingError();
+    if (res.error) throw res.error;
+  }
+  if (res.status !== 0) {
+    throw new Error(`WhisperX failed: ${tailError(res) || 'unknown error'}`);
+  }
+
+  const expected = path.join(outDir, `${path.basename(audio.file, path.extname(audio.file))}.json`);
+  let jsonPath = fs.existsSync(expected) ? expected : '';
+  if (!jsonPath) {
+    const found = fs.readdirSync(outDir).find((f) => f.endsWith('.json'));
+    if (found) jsonPath = path.join(outDir, found);
+  }
+  if (!jsonPath) throw new Error('WhisperX finished but wrote no JSON result.');
+  const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  const words = wordsFromWhisperX(data);
+  if (!words.length) throw new Error('WhisperX found no speech in this video. Check that the voices are audible.');
+  return words;
 }
 
 /** Cut + re-encode the chosen window into a clean game-ready MP4. */
@@ -336,6 +512,97 @@ async function transcribeAudio({ audio, opts, key, base }) {
   return wordsFromDeepgram(data);
 }
 
+/** Report which tools and AI backends are ready, without packing anything. */
+export async function checkSetup(opts = {}) {
+  const cfg = resolveConfig(opts, process.env);
+  const out = [];
+
+  const checkBinary = (bin, args, label, hint) => {
+    const res = spawnSync(bin, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    if (res.error?.code === 'ENOENT') return out.push(`❌ ${label}: not found (${hint})`);
+    if (res.error) return out.push(`❌ ${label}: ${res.error.message}`);
+    if (res.status !== 0) return out.push(`❌ ${label}: failed (${(res.stderr || '').trim().slice(0, 160) || 'unknown error'})`);
+    const first = String(res.stdout || '').split(/\r?\n/)[0].trim();
+    out.push(`✅ ${label}: ${first ? first.slice(0, 64) + ' · ' : ''}${bin}`);
+  };
+  checkBinary(cfg.ffmpeg, ['-version'], 'ffmpeg', 'install ffmpeg or set FFMPEG_PATH');
+  checkBinary(cfg.ffprobe, ['-version'], 'ffprobe', 'install ffmpeg/ffprobe or set FFPROBE_PATH');
+
+  out.push(
+    cfg.deepgram.key
+      ? `✅ Deepgram: key set · model ${cfg.deepgram.model}`
+      : '⚪ Deepgram: no DEEPGRAM_API_KEY (cloud transcription off)',
+  );
+
+  const wxRes = spawnSync(cfg.whisperx.path, ['--help'], {
+    encoding: 'utf8',
+    env: { ...process.env, ...(cfg.whisperx.hfToken ? { HF_TOKEN: cfg.whisperx.hfToken } : {}) },
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const wxMissing = wxRes.error?.code === 'ENOENT';
+  if (wxMissing) {
+    out.push('⚪ WhisperX: not found (local transcription off; install whisperx or set WHISPERX_PATH)');
+  } else if (wxRes.status === 0) {
+    out.push(`✅ WhisperX: found (${cfg.whisperx.path}) · model ${cfg.whisperx.model}`);
+  } else {
+    out.push(`⚠️ WhisperX: found but \`--help\` failed (${tailError(wxRes) || 'unknown error'})`);
+  }
+
+  if (!cfg.whisperx.wantSpeakers) {
+    out.push('⚪ Local speakers: off (--no-diarize)');
+  } else if (cfg.whisperx.hfToken) {
+    out.push('✅ Local speakers: HF_TOKEN set (pyannote speaker separation on)');
+  } else {
+    out.push('⚪ Local speakers: no HF_TOKEN — all lines go to one character (optional; see README › Local AI)');
+  }
+
+  if (!cfg.llm) {
+    out.push(
+      opts.noLlm
+        ? '⚪ LLM: off (--no-llm)'
+        : '⚪ LLM: no key or URL (set PACK_LLM_KEY / OPENAI_API_KEY, or use --local for Ollama)',
+    );
+  } else {
+    out.push(
+      `✅ LLM: ${cfg.llm.url} · model ${cfg.llm.model} · ${cfg.llm.key ? 'key set' : 'no key'}${cfg.llm.local ? ' (local)' : ''}`,
+    );
+    if (cfg.llm.local) {
+      const modelsUrl = cfg.llm.url.replace(/\/chat\/completions\/?$/, '/models');
+      try {
+        const res = await fetch(modelsUrl, {
+          headers: cfg.llm.key ? { authorization: `Bearer ${cfg.llm.key}` } : {},
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!res.ok) {
+          out.push(`   ⚠️ Local LLM endpoint answered HTTP ${res.status}`);
+        } else {
+          const data = await res.json().catch(() => ({}));
+          const ids = Array.isArray(data?.data) ? data.data.map((m) => String(m?.id || '')) : [];
+          const wanted = cfg.llm.model;
+          const found = ids.some(
+            (id) => id === wanted || id.replace(/:latest$/, '') === wanted || id === `${wanted}:latest`,
+          );
+          out.push(
+            found
+              ? `   ✅ Local LLM is reachable and "${wanted}" is installed.`
+              : `   ⚠️ Local LLM is reachable, but "${wanted}" is not installed. Run: ollama pull ${wanted}`,
+          );
+        }
+      } catch {
+        out.push(`   ⚠️ Local LLM is not reachable. Start Ollama (\`ollama serve\`) and run: ollama pull ${cfg.llm.model}`);
+      }
+    }
+  }
+
+  out.push('');
+  const notes = [];
+  if (cfg.stt === 'deepgram' && !cfg.deepgram.key) notes.push('DEEPGRAM_API_KEY is missing');
+  if (cfg.stt === 'whisperx' && wxMissing) notes.push('WhisperX is missing');
+  out.push(`Transcription backend: ${cfg.stt}${notes.length ? ` (${notes.join('; ')})` : ''}`);
+  out.push('Use --local (WhisperX + Ollama) or set DEEPGRAM_API_KEY (cloud) before packing.');
+  return `Clip Packer setup check\n\n${out.join('\n')}`;
+}
+
 function parseJsonObject(raw) {
   let s = String(raw || '').trim();
   s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
@@ -357,15 +624,22 @@ async function chatJson(llm, system, user) {
       temperature: 0.6,
     };
     if (withJsonFormat) body.response_format = { type: 'json_object' };
+    const headers = { 'content-type': 'application/json' };
+    if (llm.key) headers.authorization = `Bearer ${llm.key}`;
     let res;
     try {
       res = await fetch(llm.url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${llm.key}` },
+        headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(llm.local ? 180000 : 90000),
       });
     } catch (err) {
+      if (llm.local) {
+        throw new Error(
+          `could not reach the local LLM at ${llm.url} (${shortError(err)}). Is Ollama running? Start it and run: ollama pull ${llm.model}`,
+        );
+      }
       throw new Error(`Could not reach the LLM: ${shortError(err)}`);
     }
     const text = await res.text();
@@ -584,6 +858,7 @@ async function chooseWindow({ opts, lines, sourceDuration, llm }) {
   let label = 'busiest speech window';
   if (llm) {
     try {
+      console.log(llm.local ? '   Asking the local AI model which part to keep…' : '   Asking the AI which part to keep…');
       const answer = await chatJson(llm, CUT_SYSTEM, buildCutPrompt(lines, target));
       chosen = cutFromIndices(lines, answer?.start_index, answer?.end_index, sourceDuration);
       if (chosen) label = 'AI pick';
@@ -604,32 +879,25 @@ async function chooseWindow({ opts, lines, sourceDuration, llm }) {
  * @param {ReturnType<typeof parseArgs>} opts
  */
 export async function packClip(opts) {
-  const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
-  const ffprobe = process.env.FFPROBE_PATH || 'ffprobe';
+  const cfg = resolveConfig(opts, process.env);
+  const { ffmpeg, ffprobe, llm, stt } = cfg;
   const input = path.resolve(opts.input);
   if (!fs.existsSync(input)) throw new Error(`Video not found: ${input}`);
   if (fs.statSync(input).isDirectory()) throw new Error(`That is a folder, not a video: ${input}`);
 
-  const sttKey = process.env.DEEPGRAM_API_KEY || '';
-  if (!sttKey) {
+  if (stt === 'deepgram' && !cfg.deepgram.key) {
     throw new Error(
-      'DEEPGRAM_API_KEY is missing. Create a key at https://console.deepgram.com/ and add DEEPGRAM_API_KEY=... to .env or your environment.',
+      'DEEPGRAM_API_KEY is missing. Create a key at https://console.deepgram.com/ and add DEEPGRAM_API_KEY=... to .env, or run with --local to use WhisperX on your GPU and Ollama for the LLM (see README › Clip Packer › Local AI).',
     );
   }
-  const sttBase = (process.env.DEEPGRAM_BASE_URL || 'https://api.deepgram.com').replace(/\/+$/, '');
-
-  const llmKey = process.env.PACK_LLM_KEY || process.env.OPENAI_API_KEY || '';
-  const llm =
-    !opts.noLlm && llmKey
-      ? {
-          key: llmKey,
-          url: process.env.PACK_LLM_URL || 'https://api.openai.com/v1/chat/completions',
-          model: process.env.PACK_LLM_MODEL || 'gpt-4o-mini',
-        }
-      : null;
 
   console.log('🎬 Dub Party Clip Packer');
   console.log(`   Input: ${input}`);
+  console.log(
+    stt === 'whisperx'
+      ? `   AI: local WhisperX (${cfg.whisperx.model})${llm ? ` + ${llm.local ? 'Ollama' : 'LLM'} (${llm.model})` : ' · no LLM'}`
+      : `   AI: Deepgram (${cfg.deepgram.model})${llm ? ` + LLM (${llm.model})` : ' · no LLM'}`,
+  );
 
   const info = probeVideo(input, ffprobe);
   console.log(
@@ -639,19 +907,34 @@ export async function packClip(opts) {
     throw new Error('This video has no audio track, so there is nothing to transcribe. Add a clip with voices.');
   }
   if (!llm && !opts.noLlm) {
-    console.log('   No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY). Using simple defaults for title, names and cut.');
+    console.log(
+      '   No LLM key or URL found (PACK_LLM_KEY / OPENAI_API_KEY / PACK_LLM_URL). Using simple defaults for title, names and cut.',
+    );
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-pack-'));
   try {
     // 1. Audio for speech-to-text.
     console.log('1/5 Reading the audio…');
-    const audio = extractAudio(input, tmpDir, ffmpeg);
+    const audio = extractAudio(input, tmpDir, ffmpeg, { preferWav: stt === 'whisperx' });
     console.log(`   Extracted ${formatTime(info.duration)} of audio (${formatBytes(audio.size)}).`);
 
     // 2. Transcription with speaker separation.
-    console.log('2/5 Transcribing and separating speakers (Deepgram)…');
-    const words = await transcribeAudio({ audio, opts, key: sttKey, base: sttBase });
+    let words;
+    if (stt === 'deepgram') {
+      console.log('2/5 Transcribing and separating speakers (Deepgram)…');
+      words = await transcribeAudio({
+        audio,
+        opts: { model: cfg.deepgram.model, lang: cfg.lang },
+        key: cfg.deepgram.key,
+        base: cfg.deepgram.base,
+      });
+    } else {
+      console.log(
+        `2/5 Transcribing locally with WhisperX (${cfg.whisperx.model})… first run downloads the model, this can take a minute.`,
+      );
+      words = runWhisperx(audio, tmpDir, cfg, (msg) => console.log(msg));
+    }
     if (!words.length) {
       throw new Error('No speech was found in this video. Check that the voices are audible.');
     }
@@ -684,7 +967,11 @@ export async function packClip(opts) {
     const fallbackTitle = titleFromFilename(input);
     let meta = null;
     if (llm) {
-      console.log('4/5 Asking AI for a title, tagline, character names and clean subtitles…');
+      console.log(
+        llm.local
+          ? '4/5 Asking the local AI for a title, tagline, character names and clean subtitles…'
+          : '4/5 Asking AI for a title, tagline, character names and clean subtitles…',
+      );
       try {
         meta = await chatJson(
           llm,
@@ -804,6 +1091,12 @@ async function main(argv) {
   }
   if (opts.help) {
     console.log(usage());
+    return;
+  }
+  if (opts.check) {
+    console.log('Checking tools (WhisperX may take a few seconds to start)…');
+    console.log('');
+    console.log(await checkSetup(opts));
     return;
   }
   if (!opts.input) {

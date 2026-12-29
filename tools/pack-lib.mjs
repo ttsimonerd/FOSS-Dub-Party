@@ -112,6 +112,46 @@ export function wordsFromDeepgram(data) {
   return words;
 }
 
+/** Pull words with speaker labels out of WhisperX JSON (local speech-to-text). */
+export function wordsFromWhisperX(data) {
+  const speakerMap = new Map();
+  const speakerId = (raw) => {
+    const key = raw === undefined || raw === null ? '' : String(raw);
+    if (!speakerMap.has(key)) speakerMap.set(key, speakerMap.size);
+    return speakerMap.get(key);
+  };
+  const words = [];
+  const push = (w, fallbackSpeaker) => {
+    const text = String(w?.word ?? w?.text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const start = Number(w?.start);
+    const end = Number(w?.end);
+    if (!text || !Number.isFinite(start) || !Number.isFinite(end)) return;
+    const label = w?.speaker ?? fallbackSpeaker;
+    words.push({
+      text,
+      start: Math.max(0, start),
+      end: Math.max(start, end),
+      speaker: speakerId(label),
+      order: words.length,
+    });
+  };
+  const segs = Array.isArray(data?.segments) ? data.segments : [];
+  for (const seg of segs) {
+    if (Array.isArray(seg?.words) && seg.words.length) {
+      for (const w of seg.words) push(w, seg?.speaker);
+    } else {
+      push({ word: seg?.text, start: seg?.start, end: seg?.end }, seg?.speaker);
+    }
+  }
+  if (!words.length && Array.isArray(data?.word_segments)) {
+    for (const w of data.word_segments) push(w, w?.speaker);
+  }
+  words.sort((a, b) => a.start - b.start || a.order - b.order);
+  return words.map(({ text, start, end, speaker }) => ({ text, start, end, speaker }));
+}
+
 /** Join word tokens and fix spaces before punctuation ("Hello ," -> "Hello,"). */
 export function joinTokens(words) {
   return words

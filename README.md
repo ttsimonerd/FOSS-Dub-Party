@@ -75,7 +75,7 @@ Useful commands:
 | `npm run dev` | Runs the API server (`:3000`) and Vite dev server (`:5173`) together with hot reload. Open `http://localhost:5173`. |
 | `npm run build` | Type-checks the client (`tsc --noEmit`) and builds `dist/`. |
 | `npm start` | Runs the production server on `PORT` (default `3000`). |
-| `npm run pack -- <video>` | Optional AI Clip Packer CLI: turns a raw video into a ready-to-use clip package (MP4 + script JSON in a zip) for `clips/`. Needs ffmpeg and a Deepgram key — see [Clip Packer](#-clip-packer-ai-cli-optional). |
+| `npm run pack -- <video>` | Optional AI Clip Packer CLI: turns a raw video into a ready-to-use clip package (MP4 + script JSON in a zip) for `clips/`. Needs ffmpeg and a Deepgram key, or use `--local` with WhisperX + Ollama — see [Clip Packer](#-clip-packer-ai-cli-optional). |
 | `npm test` | Runs the server + game-flow test suites (Node test runner). |
 | `npm run test:e2e` | Optional browser end-to-end test with two players using your local Chrome + a fake microphone (see [Testing](#-testing)). |
 | `npm run qa:capture` | Optional visual QA pass: drives several scenarios (desktop + 390px phone) and saves screenshots to `/tmp/dubparty-qa` (set `QA_DIR` to change, `ONLY="<text>"` to run one scenario). |
@@ -153,10 +153,16 @@ docker run -d --name dub-party -p 3000:3000 \
 | `DISCORD_BOT_DISABLED` | — | Set to `1` to keep this server process from starting the bot (for example when the bot runs elsewhere) while `/api/discord/room` stays available. |
 | `INTERNAL_URL` | `http://127.0.0.1:$PORT` | Where the bot process reaches the Dub Party server. |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary used for talk-part detection and the Clip Packer (the Docker image already has it). |
-| `DEEPGRAM_API_KEY` | — | **Clip Packer CLI only.** Deepgram key for speech-to-text with speakers. The server ignores it. |
-| `PACK_LLM_KEY` | `OPENAI_API_KEY` | **Clip Packer CLI only.** Optional key for an OpenAI-compatible chat model (best-part pick + clip metadata). |
-| `PACK_LLM_URL` | `https://api.openai.com/v1/chat/completions` | **Clip Packer CLI only.** Chat completions endpoint. |
-| `PACK_LLM_MODEL` | `gpt-4o-mini` | **Clip Packer CLI only.** Chat model name. |
+| `DEEPGRAM_API_KEY` | — | **Clip Packer CLI only.** Deepgram key for cloud speech-to-text with speakers. Without it (and without `--local`), the packer tries local WhisperX. |
+| `PACK_LLM_KEY` | `OPENAI_API_KEY` | **Clip Packer CLI only.** Optional key for an OpenAI-compatible chat model (best-part pick + clip metadata). Not needed for a local Ollama URL. |
+| `PACK_LLM_URL` | `https://api.openai.com/v1/chat/completions` | **Clip Packer CLI only.** Chat completions endpoint. With `--local` and no `PACK_LLM_URL`, it defaults to Ollama at `http://127.0.0.1:11434/v1/chat/completions`. |
+| `PACK_LLM_MODEL` | `gpt-4o-mini` (`qwen2.5:7b` with `--local`) | **Clip Packer CLI only.** Chat model name. |
+| `PACK_STT` | auto | **Clip Packer CLI only.** Speech-to-text backend: `deepgram` or `whisperx`. Same as `--stt`. |
+| `WHISPERX_PATH` | `whisperx` | **Clip Packer CLI only.** Path to the WhisperX executable (for example inside a virtual environment). |
+| `WHISPERX_MODEL` | `medium` | **Clip Packer CLI only.** Whisper model for WhisperX (`small`, `medium`, `large-v3`, …). Same as `--whisper-model`. |
+| `WHISPERX_DEVICE` | auto | **Clip Packer CLI only.** WhisperX device: `cuda` or `cpu`. |
+| `WHISPERX_COMPUTE_TYPE` | auto | **Clip Packer CLI only.** WhisperX compute type, for example `float16` on a GPU. |
+| `HF_TOKEN` | — | **Clip Packer CLI only.** Hugging Face read token for local WhisperX speaker separation (pyannote). Also accepts `HUGGINGFACE_TOKEN` or `HUGGING_FACE_HUB_TOKEN`. |
 
 Client dev-only variable: `VITE_SERVER_URL` (default `http://localhost:3000`) — where the Vite dev server proxies `/api`, `/uploads`, `/clips` and `/socket.io`.
 
@@ -256,12 +262,12 @@ Turn a raw video into a ready-to-use Dub Party clip package on your own computer
 npm run pack -- path/to/video.mp4
 ```
 
-It runs outside the server (the Pi and the Docker image do not need it). It uses `ffmpeg`/`ffprobe`, a **Deepgram** key for speech-to-text with speaker separation, and optionally an **OpenAI-compatible chat model** for the smart parts:
+It runs outside the server (the Pi and the Docker image do not need it). It uses `ffmpeg`/`ffprobe`, **Deepgram** (cloud) or **WhisperX** (local, on your GPU) for speech-to-text with speaker separation, and optionally an **OpenAI-compatible chat model** — cloud or a local **Ollama** model — for the smart parts. Add `--local` to keep everything on your own computer:
 
-1. **Reads the audio** with ffmpeg (mono 16 kHz, small upload).
-2. **Transcribes and separates speakers** with Deepgram (word-level timings and speaker labels).
-3. **Picks the best part** — if the video is longer than 2:30 (or you pass `--cut`), the AI picks the most entertaining self-contained exchange of about 90 seconds. Cut it yourself with `--start` / `--end`. Without an LLM key it keeps the busiest speech window.
-4. **Writes the script** — natural subtitle lines (one speaker per line, at most 40 lines and 8 characters) with word-accurate timings, plus an AI title, tagline, emoji, character names/emojis/colours and cleaned subtitles. Without an LLM key it uses the filename and "Speaker 1/2…".
+1. **Reads the audio** with ffmpeg (mono 16 kHz: small MP3 for Deepgram, lossless WAV for WhisperX).
+2. **Transcribes and separates speakers** with Deepgram, or locally with WhisperX (word-level timings + pyannote speaker labels).
+3. **Picks the best part** — if the video is longer than 2:30 (or you pass `--cut`), the AI picks the most entertaining self-contained exchange of about 90 seconds. Cut it yourself with `--start` / `--end`. Without an LLM it keeps the busiest speech window.
+4. **Writes the script** — natural subtitle lines (one speaker per line, at most 40 lines and 8 characters) with word-accurate timings, plus an AI title, tagline, emoji, character names/emojis/colours and cleaned subtitles. Without an LLM it uses the filename and "Speaker 1/2…".
 5. **Makes the video game-ready** — H.264 MP4 (max 1280×720, even dimensions, `faststart`) with AAC stereo audio normalised to −16 LUFS, at most 2:30 long and under 120 MB. The original voices and background stay in the clip audio, so unrecorded lines keep the original sound at the premiere.
 6. **Packs it** into:
 
@@ -287,16 +293,61 @@ npm run pack -- video.mp4 --start 12 --end 47 --no-llm
 
 # Use a fixed file name
 npm run pack -- video.mp4 --name rooftop-talk
+
+# Use local AI only: WhisperX on your GPU + Ollama (no cloud keys)
+npm run pack -- video.mp4 --local --clips clips
+
+# Check what is ready on this computer
+npm run pack -- --check
 ```
 
-Run `npm run pack -- --help` for all options (`--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`).
+Run `npm run pack -- --help` for all options (`--local`, `--stt`, `--whisper-model`, `--diarize`, `--no-diarize`, `--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`, `--check`).
 
-**Setup:**
+**Setup (cloud):**
 - Install `ffmpeg` (it includes `ffprobe`), or set `FFMPEG_PATH` / `FFPROBE_PATH`.
 - Get a Deepgram API key at <https://console.deepgram.com/> and put `DEEPGRAM_API_KEY=...` in your local `.env` (or your shell). Deepgram has a free credit tier; check their current pricing before using long videos.
 - Optional: set `PACK_LLM_KEY=...` for an OpenAI-compatible chat model (`PACK_LLM_URL` defaults to OpenAI's `/v1/chat/completions`, `PACK_LLM_MODEL` defaults to `gpt-4o-mini`); `OPENAI_API_KEY` also works. With `--no-llm` or no key, the packer still uses Deepgram for text and timings.
 
-**Privacy & rights:** when you run the packer, the extracted audio goes to Deepgram and the transcript goes to the LLM provider you configure. The Dub Party server itself sends nothing. Only pack videos you have the right to share. Keep the generated `.json` together with its `.mp4` — the game needs both, and you can still edit the script in Clip Maker.
+### Local AI (`--local`, for an RTX 3050 / 8 GB GPU)
+
+With `--local` no audio or text leaves your computer: WhisperX does speech-to-text and speaker separation on your GPU, and Ollama runs the chat model.
+
+**1. Ollama (the chat model)**
+- Install Ollama from <https://ollama.com/download> (Windows, macOS or Linux).
+- Pull a model that fits in 8 GB VRAM, for example `qwen2.5:7b` (the default) or `llama3.1:8b`:
+  ```bash
+  ollama pull qwen2.5:7b
+  ```
+- Keep Ollama running: the desktop app does it for you; on Linux run `ollama serve`.
+- With `--local` and no `PACK_LLM_URL`, the packer calls `http://127.0.0.1:11434/v1/chat/completions` with model `qwen2.5:7b` and sends no API key. Set `PACK_LLM_URL` / `PACK_LLM_MODEL` to use a different local model or server. If Ollama is down, the packer prints a hint and falls back to simple defaults.
+
+**2. WhisperX (speech-to-text with timings)**
+- Install Python 3.10–3.12, then in a virtual environment install CUDA PyTorch from <https://pytorch.org/get-started/locally/> and WhisperX:
+  ```bash
+  pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+  pip install whisperx
+  ```
+- Make `whisperx` available: activate the venv before `npm run pack`, or set `WHISPERX_PATH` (Windows example: `WHISPERX_PATH=C:\tools\whisperx-venv\Scripts\whisperx.exe`).
+- The default model is `medium` (good speed on 8 GB). For better accuracy use `--whisper-model large-v3` — it needs about 8 GB VRAM; if CUDA runs out of memory use `medium` or `small` (or set `WHISPERX_COMPUTE_TYPE=int8_float16`). The first run downloads the model.
+- Optional: `WHISPERX_DEVICE=cuda` or `cpu` and `WHISPERX_COMPUTE_TYPE=float16` override the automatic choice.
+
+**3. Speaker separation (pyannote, optional but recommended)**
+- On Hugging Face accept the terms for both `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`.
+- Create a read token (<https://huggingface.co/settings/tokens>) and set `HF_TOKEN=...` in `.env` or your shell. The packer passes it to WhisperX to turn on `--diarize`.
+- Without `HF_TOKEN` (or with `--no-diarize`) WhisperX still transcribes with timings, but all lines go to one character. If diarization fails during a run, the packer retries once without it and prints a warning.
+
+**4. Check your setup**
+```bash
+npm run pack -- --check
+```
+This shows ffmpeg, Deepgram, WhisperX, the HF token and the LLM endpoint, and lists whether your Ollama model is installed.
+
+**Notes**
+- `--local` turns on WhisperX + Ollama unless you set `--stt`, `PACK_LLM_URL` or `--no-llm`. Without `--local`, a Deepgram key picks Deepgram; with no key the packer tries local WhisperX automatically.
+- Local runs are slower on the first video (model download + model load into VRAM). A 90-second clip usually takes well under a minute on an RTX 3050 after that.
+- The local path is tested in the test suite with a stand-in WhisperX executable and a mock Ollama server, not on a physical GPU. Run `--check` and one short video on your machine to confirm the CUDA install.
+
+**Privacy & rights:** in cloud mode the extracted audio goes to Deepgram and the transcript goes to the LLM provider you configure. With `--local`, both stay on your computer (only the first model downloads need the internet). The Dub Party server itself sends nothing. Only pack videos you have the right to share. Keep the generated `.json` together with its `.mp4` — the game needs both, and you can still edit the script in Clip Maker.
 
 ---
 
@@ -313,7 +364,7 @@ Run `npm run pack -- --help` for all options (`--out`, `--clips`, `--name`, `--s
 │   ├── README.md       How the clips folder works (video + script JSON format)
 │   └── *.mp4/*.json    Your video clips and their scripts (empty by default)
 ├── tools/
-│   ├── pack-clip.mjs   Clip Packer CLI: ffmpeg + Deepgram + optional LLM → clip package (MP4 + JSON + zip)
+│   ├── pack-clip.mjs   Clip Packer CLI: ffmpeg + Deepgram/WhisperX + optional LLM (cloud/Ollama) → clip package (MP4 + JSON + zip)
 │   └── pack-lib.mjs    Pure helpers for the packer (line timing, speaker limits, cut choice, ZIP writer)
 ├── src/
 │   ├── pages/          Home, Room (join gate + phase router), Maker (Clip Maker / script editor)
@@ -329,7 +380,7 @@ Run `npm run pack -- --help` for all options (`--out`, `--clips`, `--name`, `--s
 │   ├── party-flow.test.mjs   Full multiplayer round, In Turns, solo (real server + socket.io clients)
 │   ├── clips-api.test.mjs    Health, folder clips + library API, Discord bot API, upload/publish/delete lifecycle
 │   ├── speech.test.mjs       Talk-part detector tests (synthetic bursts + ffmpeg integration)
-│   ├── pack-clip.test.mjs    Clip Packer unit tests + CLI end-to-end with mock AI servers and ffmpeg
+│   ├── pack-clip.test.mjs    Clip Packer unit tests + CLI end-to-end with mock AI servers, fake WhisperX and ffmpeg
 │   ├── helpers.mjs           Test server spawner + socket peer helper
 │   └── e2e.mjs               Optional two-browser Playwright smoke test (system Chrome)
 ├── Dockerfile · docker-compose.yml · .env.example
@@ -376,7 +427,7 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 - **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 8 characters and 40 lines per custom clip, 500 custom clips.
 - **Single instance only.** Rooms live in one process's memory, so do not run multiple replicas behind a load balancer without sticky sessions / shared state. One Node process comfortably hosts many parties at once.
 - **Takes are not persisted** — they are dropped when a round ends, the room closes, or the server restarts. Community clips and uploads survive restarts because they live in `DATA_DIR`.
-- **Clip Packer CLI is opt-in:** it only runs when you start it yourself with `npm run pack`. It sends the clip audio to Deepgram and (if an LLM key is set) the transcript to your configured chat provider. The server never calls either service.
+- **Clip Packer CLI is opt-in:** it only runs when you start it yourself with `npm run pack`. In cloud mode it sends the clip audio to Deepgram and (if an LLM key is set) the transcript to your configured chat provider. With `--local` it uses WhisperX and Ollama on your own computer. The server never calls either service.
 - **Moderation is yours:** if you run a public server, you are responsible for the videos people upload and the content of parties. `DATA_DIR` should be backed up if you care about the community library.
 - **HTTPS is required** for microphone recording on any non-localhost origin.
 
