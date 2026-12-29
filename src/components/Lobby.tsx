@@ -267,7 +267,6 @@ export function Lobby({ room, me, isHost }: Props) {
                             e.dataTransfer.setData('text/plain', pid);
                             e.dataTransfer.effectAllowed = 'move';
                           }}
-                          onClick={(e) => e.stopPropagation()}
                         >
                           <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={26} dim={!p.connected} />
                           <span className="cast-chip-name">
