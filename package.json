@@ -25,6 +25,7 @@
     "pack": "node tools/pack-clip.mjs",
     "test": "node --test tests/party-flow.test.mjs tests/clips-api.test.mjs tests/speech.test.mjs tests/pack-clip.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
+    "test:browser": "node tests/browser-controls.mjs",
     "qa:capture": "node tests/qa-capture.mjs"
   },
   "dependencies": {
