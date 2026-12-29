@@ -36,20 +36,20 @@ Keep the diff small and focused. If you change how the game plays, add or adjust
 - **The server is authoritative.** Phases, casting, timers, votes and results live in `server/realtime.js`; the client renders the serialized `room:state` snapshot and sends intents (`act('event', payload)`). Don't move game rules into the client.
 - **Acks everywhere.** Socket events reply `{ ok: true, ... }` or `{ error: 'friendly message' }`. Surface errors with a toast.
 - **Copy & tone:** playful but clear, plain English, no jargon on screen. Server error messages are shown to players directly.
-- **Original content only.** Do not add assets, audio, clips, names or code from *Dub Night Live* or any other commercial game. Built-in clips must be original scenes/scripts (drawn procedurally in `src/lib/draw.ts` with data in `shared/clips.json`).
+- **Original content only.** Do not add assets, audio, clips, names or code from *Dub Night Live* or any other commercial game. Clips in `clips/` or in the community library must be videos and scripts you have the right to share.
 - **Accessibility & phones:** keep buttons as real `<button>`s with labels, preserve keyboard support (reactions on 1–5, `aria-*` attributes) and check layouts at narrow widths.
 
 ## Where to add things
 
 | I want to… | Look here |
 | --- | --- |
-| Add or edit a built-in clip script | `shared/clips.json` (and add a `theme` background in `src/lib/draw.ts` if it needs a new look) |
+| Add or edit a clip script | the `clips/` folder (drop a video and describe it in the Clip Maker) — see `clips/README.md` for the JSON format |
 | Change lobby / casting / settings UI | `src/components/Lobby.tsx` |
 | Change recording behaviour or scoring | `src/components/Recorder.tsx`, `src/lib/audio.ts`, `src/lib/score.ts` |
 | Change premiere, voting or results | `src/components/Premiere.tsx`, `Voting.tsx`, `Results.tsx` |
 | Change game flow or room rules | `server/realtime.js` |
 | Work on uploads / the clip library | `server/clips.js`, `server/index.js`, `src/pages/Maker.tsx` |
-| Change the visual design | `src/styles.css` (`:root` holds the design tokens) |
+| Change the visual design | `src/styles.css` (`:root` and the `html[data-theme='…']` blocks hold the design tokens for each theme) |
 
 ## Reporting bugs
 

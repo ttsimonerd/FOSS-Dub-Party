@@ -114,8 +114,8 @@ docker run -d --name dub-party -p 3000:3000 \
 
 **Coolify** (self-hosted PaaS) — click-by-click:
 
-1. The code lives in a **private** GitHub repo (`ttsimonerd/FOSS-Dub-Party`). In the repo: **Settings → Deploy keys → Add deploy key** and paste a new SSH public key (or install the Coolify GitHub App for the repo). Coolify needs read access to clone.
-2. In Coolify: **Projects → your project → + New Resource → Private Repository (with GitHub App)** or **Public Repository → Docker Compose / Dockerfile** as your setup. Repository URL: `https://github.com/ttsimonerd/FOSS-Dub-Party` (or `git@github.com:ttsimonerd/FOSS-Dub-Party.git`), branch `main`.
+1. The code lives on GitHub: `ttsimonerd/FOSS-Dub-Party` (public repo, no deploy key needed). If you deploy from a private fork instead: in the fork, go to **Settings → Deploy keys → Add deploy key** and paste a new SSH public key (or install the Coolify GitHub App for the repo). Coolify needs read access to clone.
+2. In Coolify: **Projects → your project → + New Resource → Public Repository** (for a private fork, use **Private Repository (with GitHub App)**). Repository URL: `https://github.com/ttsimonerd/FOSS-Dub-Party` (or `git@github.com:ttsimonerd/FOSS-Dub-Party.git`), branch `main`.
 3. Build pack:
    - **Docker Compose** (recommended): Compose file `/docker-compose.yml`. Keep the named volume `dubparty-data` → `/app/data`, so uploaded clips survive redeploys. Set the port to `3000`.
    - **Dockerfile** (alternative): base directory `/`, Dockerfile `/Dockerfile`. Set port `3000`, health check path `/healthz`, and add a persistent volume with target `/app/data`.
