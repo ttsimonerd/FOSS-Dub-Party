@@ -7,6 +7,7 @@ const MAX_LINES = 40;
 const MAX_CHARACTERS = 8;
 const MAX_NAME_LEN = 16;
 const VIDEO_EXT = /\.(mp4|webm|m4v)$/i;
+const BACKING_EXT = /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i;
 
 /**
  * Clip library store.
@@ -62,11 +63,14 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
         raw = null;
       }
       const videoUrl = `/clips/${encodeURIComponent(filename)}`;
-      const file = { filename, name: base, videoUrl, title: base, hasScript: false, script: null };
+      const backingFile = findBackingFile(entries, base);
+      const backingUrl = backingFile ? `/clips/${encodeURIComponent(backingFile)}` : null;
+      const file = { filename, name: base, videoUrl, backing: backingFile, title: base, hasScript: false, script: null };
       if (raw && typeof raw === 'object') {
         const duration = Number(raw.duration);
         const norm = normalizeClipInput(raw, { videoUrl, duration, id: safeId(base), builtin: true });
         if (!norm.error && duration >= 1 && duration <= 150) {
+          if (backingUrl) norm.clip.backingUrl = backingUrl;
           builtin.push(norm.clip);
           file.hasScript = true;
           file.title = norm.clip.title;
@@ -83,6 +87,55 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
       files.push(file);
     }
     return { builtin, files };
+  }
+
+  function findBackingFile(entries, base) {
+    const found = entries.find((f) => f.startsWith(`${base}.backing.`) && BACKING_EXT.test(f) && !f.startsWith('.'));
+    return found || null;
+  }
+
+  function resolveFolderVideo(filename) {
+    const file = findFolderFile(filename);
+    return file ? { filename: file.filename, base: file.base, full: file.full } : null;
+  }
+
+  function resolveUploadFile(filename) {
+    const clean = String(filename || '');
+    if (!/^[a-f0-9]{24}\.(mp4|webm|m4v)$/i.test(clean)) return null;
+    const full = path.join(uploadsDir, clean);
+    try {
+      if (!fs.statSync(full).isFile()) return null;
+    } catch {
+      return null;
+    }
+    return { filename: clean, full };
+  }
+
+  /** Delete uploaded videos that no community clip uses and that are older than maxAgeHours. */
+  function pruneUploads(maxAgeHours = 24) {
+    const used = new Set(custom.map((c) => path.basename(String(c.videoUrl || ''))).filter(Boolean));
+    let names = [];
+    try {
+      names = fs.readdirSync(uploadsDir);
+    } catch {
+      return 0;
+    }
+    const cutoff = Date.now() - maxAgeHours * 3600 * 1000;
+    let removed = 0;
+    for (const name of names) {
+      if (used.has(name)) continue;
+      const full = path.join(uploadsDir, name);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile() && st.mtimeMs < cutoff) {
+          fs.unlinkSync(full);
+          removed++;
+        }
+      } catch {
+        /* ignore one bad file */
+      }
+    }
+    return removed;
   }
 
   function findFolderFile(filename) {
@@ -116,6 +169,14 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
     const tmp = `${target}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(sidecar, null, 2)}\n`);
     fs.renameSync(tmp, target);
+    let entries = [];
+    try {
+      entries = fs.readdirSync(folderDir);
+    } catch {
+      entries = [];
+    }
+    const backingFile = findBackingFile(entries, file.base);
+    if (backingFile) clip.backingUrl = `/clips/${encodeURIComponent(backingFile)}`;
     return { clip };
   }
 
@@ -219,6 +280,9 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
     deleteCustomClip,
     publicClip,
     publicCustomClip,
+    resolveFolderVideo,
+    resolveUploadFile,
+    pruneUploads,
     refresh() {
       try {
         const fresh = JSON.parse(fs.readFileSync(clipsFile, 'utf8'));
@@ -259,16 +323,16 @@ function normalizeClipInput(input, { videoUrl, duration, id, builtin }) {
   const lines = [];
   for (const raw of input.lines) {
     const characterId = charIds.has(raw?.characterId) ? raw.characterId : characters[0].id;
+    // Text is optional: actors can listen to the original line before recording.
     const text = String(raw?.text || '').trim().slice(0, 180);
     let start = Number(raw?.start);
     let end = Number(raw?.end);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     start = Math.max(0, Math.min(duration - 0.3, start));
     end = Math.max(start + 0.3, Math.min(duration, end));
-    if (text.length < 1) continue;
     lines.push({ characterId, text, start: round2(start), end: round2(end) });
   }
-  if (lines.length < 1) return { error: 'Add at least one line with text and timing.' };
+  if (lines.length < 1) return { error: 'Add at least one line with a start and end time.' };
   lines.sort((a, b) => a.start - b.start);
 
   return {

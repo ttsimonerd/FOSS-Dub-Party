@@ -116,6 +116,9 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
       { characterId: 'gina', text: 'Finders keepers.', start: 1, end: 3 },
     ],
   };
+
+  // A backing audio track next to a video is attached to the clip for the premiere.
+  fs.writeFileSync(path.join(srv.clipsDir, 'rooftop.backing.mp3'), Buffer.alloc(64, 1));
   const savedRes = await fetch(`${srv.base}/api/library/rooftop.webm`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
@@ -126,8 +129,23 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   assert.equal(saved.id, 'rooftop');
   assert.equal(saved.builtin, true);
   assert.equal(saved.videoUrl, '/clips/rooftop.webm');
+  assert.equal(saved.backingUrl, '/clips/rooftop.backing.mp3');
   assert.deepEqual(saved.characters.map((c) => c.id), ['gina', 'gus']);
   assert.deepEqual(saved.lines.map((l) => l.text), ['Finders keepers.', 'Is that crust?'], 'lines are sorted by start time');
+
+  // Talk-part detection endpoint answers (with ffmpeg it returns audio segments; without it a clear error).
+  lib = await (await fetch(`${srv.base}/api/library`)).json();
+  assert.equal(lib.videos.find((v) => v.filename === 'rooftop.webm').backing, 'rooftop.backing.mp3');
+  const segRes = await fetch(`${srv.base}/api/library/rooftop.webm/segments`);
+  assert.ok([200, 500, 503].includes(segRes.status), `unexpected status ${segRes.status}`);
+  const segData = await segRes.json();
+  if (segRes.status === 200) assert.ok(Array.isArray(segData.segments));
+  else assert.match(segData.error, /talk parts|ffmpeg/i);
+  const segMissing = await fetch(`${srv.base}/api/library/nothere.mp4/segments`);
+  assert.equal(segMissing.status, 404);
+  const segUpload = await fetch(`${srv.base}/api/uploads/nothere.mp4/segments`);
+  assert.equal(segUpload.status, 404);
+  assert.equal((await fetch(`${srv.base}/api/uploads/..%2F..%2Fetc%2Fpasswd/segments`)).status, 404);
 
   // The sidecar JSON file is written next to the video.
   const sidecar = JSON.parse(fs.readFileSync(path.join(srv.clipsDir, 'rooftop.json'), 'utf8'));
@@ -271,12 +289,26 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   });
   assert.equal(invalidUrl.status, 400);
 
-  const noLines = await fetch(`${srv.base}/api/clips`, {
+  const badTiming = await fetch(`${srv.base}/api/clips`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-owner-token': OWNER },
-    body: JSON.stringify({ ...validClip(upData.url), lines: [{ characterId: 'c1', text: '   ', start: 0, end: 1 }] }),
+    body: JSON.stringify({ ...validClip(upData.url), lines: [{ characterId: 'c1', text: 'hi', start: 'soon', end: 'later' }] }),
   });
-  assert.equal(noLines.status, 400);
+  assert.equal(badTiming.status, 400);
+
+  // Text is optional: a line with only timing is valid. (Use its own upload, since deleting the clip removes its video.)
+  const up2 = await (await uploadVideo(srv.base)).json();
+  const untitled = await fetch(`${srv.base}/api/clips`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-owner-token': OWNER },
+    body: JSON.stringify({ ...validClip(up2.url), title: 'No Text Clip', lines: [{ characterId: 'c1', text: '', start: 1, end: 3 }] }),
+  });
+  assert.equal(untitled.status, 201);
+  const untitledClip = (await untitled.json()).clip;
+  assert.deepEqual(untitledClip.lines.map((l) => l.text), ['']);
+  // Remove it again so the rest of the test sees only the clip it creates.
+  const delUntitled = await fetch(`${srv.base}/api/clips/${untitledClip.id}`, { method: 'DELETE', headers: { 'x-owner-token': OWNER } });
+  assert.equal(delUntitled.status, 200);
 
   const tooLong = await fetch(`${srv.base}/api/clips`, {
     method: 'POST',

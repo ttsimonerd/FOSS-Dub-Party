@@ -22,7 +22,7 @@
     "dev:web": "vite",
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.js",
-    "test": "node --test tests/party-flow.test.mjs tests/clips-api.test.mjs",
+    "test": "node --test tests/party-flow.test.mjs tests/clips-api.test.mjs tests/speech.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "qa:capture": "node tests/qa-capture.mjs"
   },

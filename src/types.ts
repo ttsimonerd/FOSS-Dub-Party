@@ -21,6 +21,8 @@ export type Clip = {
   theme?: string;
   duration: number;
   videoUrl?: string;
+  /** Optional background track (clips folder: <name>.backing.mp3) played at the premiere. */
+  backingUrl?: string;
   characters: Character[];
   lines: Line[];
   createdAt?: number;

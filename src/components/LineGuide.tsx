@@ -3,7 +3,7 @@ import type { LineGuideData } from '../lib/guide';
 import { estimatePitch, GUIDE_BUCKETS } from '../lib/guide';
 import { clamp } from '../lib/util';
 
-export type GuidePhase = 'idle' | 'leadin' | 'recording' | 'saving';
+export type GuidePhase = 'idle' | 'listen' | 'leadin' | 'recording' | 'saving';
 
 type Props = {
   guide: LineGuideData | null;
@@ -327,7 +327,7 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
         ctx.font = '600 10px Inter, system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
-        ctx.fillText('The original stays silent — use 🎧 Hear original for a hint.', BAND_RIGHT, PITCH_BOTTOM + 8);
+        ctx.fillText('Hit 🎧 Listen & record to hear the original, then copy its shape.', BAND_RIGHT, PITCH_BOTTOM + 8);
       }
     };
     raf = requestAnimationFrame(draw);

@@ -18,7 +18,9 @@ clips/
   dungeon-intern.json
 ```
 
-You do not have to write the JSON by hand: open **Clip Maker** in the app, pick the video in the **Clips folder** list, mark the lines, and press **Save script to clips folder**.
+You do not have to write the JSON by hand: open **Clip Maker** in the app, pick the video in the **Clips folder** list, fix the lines, and press **Save script to clips folder**.
+
+When you open a video that has no `.json` yet, Clip Maker asks the server to find the **talk parts** from the audio (via `ffmpeg`, no AI). Detected lines all go to the first character and have **no text** — text is optional and only used for subtitles. Detection is a simple loudness check, so loud music can add extra lines; drag or edit the timings by hand, and press **🔍 Find talk parts** to run it again.
 
 A script looks like this:
 
@@ -34,15 +36,34 @@ A script looks like this:
   ],
   "lines": [
     { "characterId": "thaldar", "text": "You turned her against me!", "start": 1, "end": 3.5 },
-    { "characterId": "pip", "text": "I just showed her the snack drawer.", "start": 4, "end": 6.5 }
+    { "characterId": "pip", "text": "", "start": 4, "end": 6.5 }
   ]
 }
 ```
 
 - `start` / `end` are in seconds from the start of the video.
-- `characterId` must match one of the character `id`s.
+- `text` is optional: leave it out or use `""` and the line just has a timing. Actors listen to the original line and record over it; subtitles show `♪ ♪`.
+- `characterId` should match one of the character `id`s; if it is missing it falls back to the first character.
 - A video without a `.json` file shows up in the Clip Maker as a draft and waits for its script.
+
+## Background sound
+
+By default the premiere keeps the video's own audio: the original voices and background play between lines and on lines with no take, and the video audio is lowered under each line where someone recorded a take.
+
+To use your own background track instead, put it next to the video with the same name plus `.backing`:
+
+```
+clips/
+  my-scene.mp4
+  my-scene.backing.mp3
+```
+
+Supported: `.mp3`, `.wav`, `.ogg`, `.m4a`, `.aac`, `.opus`, `.flac`. At the premiere the backing track plays from the start of the pass, the video stays muted, and the dub takes mix over the track. The Clip Maker list shows *backing track* next to the video when it finds one.
+
+## Talk-part detection
+
+The Clip Maker's **🔍 Find talk parts** button (and opening a video without a script) uses `ffmpeg` on the server. The Docker image includes ffmpeg. For local runs, install ffmpeg or set `FFMPEG_PATH` — without it, Clip Maker shows a message and you add the lines by hand.
 
 ## Docker
 
-`docker-compose.yml` mounts your host `./clips` folder into the container at `/app/clips`. Drop videos into `./clips` on the host and refresh the Clip Maker list.
+`docker-compose.yml` mounts your host `./clips` folder into the container at `/app/clips`. Drop videos (and optional `.backing` audio files) into `./clips` on the host and refresh the Clip Maker list. The image already contains `ffmpeg` for talk-part detection.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomState } from '../types';
 import { act } from '../lib/actions';
 import { getAudioCtx, preparePass, schedulePrepared, stopNodes, unlockAudio, type PreparedTake } from '../lib/audio';
+import { loadClipAudio } from '../lib/guide';
 import { Avatar } from './Bits';
 import { Stage } from './Stage';
 import { ReactionBar, useReactionKeys } from './ReactionLayer';
@@ -28,6 +29,9 @@ export function Premiere({ room, me, isHost }: Props) {
   const rafRef = useRef(0);
   const timersRef = useRef<number[]>([]);
   const startedRef = useRef(false);
+  const backingRef = useRef<AudioBuffer | null>(null);
+  const takeLinesRef = useRef<Set<number>>(new Set());
+  const soundModeRef = useRef<'backing' | 'video'>('video');
 
   const passKey = `${passIdx}:${pre.premiereAt}`;
   useReactionKeys(true);
@@ -42,14 +46,26 @@ export function Premiere({ room, me, isHost }: Props) {
     const prepare = async () => {
       let prepared: PreparedTake[] = [];
       let miss = 0;
+      let backing: AudioBuffer | null = null;
       try {
-        const r = await preparePass(room, passIdx);
-        prepared = r.prepared;
-        miss = r.missing;
+        // Decode the takes and the optional background track together.
+        const [r, b] = await Promise.all([
+          preparePass(room, passIdx).catch(() => null),
+          clip.backingUrl ? loadClipAudio(clip.backingUrl) : Promise.resolve(null),
+        ]);
+        if (r) {
+          prepared = r.prepared;
+          miss = r.missing;
+        } else {
+          miss = Infinity;
+        }
+        backing = b;
       } catch {
         miss = Infinity;
       }
       if (cancelled) return;
+      backingRef.current = backing;
+      takeLinesRef.current = new Set(prepared.map((p) => p.item.lineIndex));
       setMissing(Number.isFinite(miss) ? miss : 0);
       const waitMs = Math.max(120, localTarget - Date.now());
       setCountdown(Math.ceil(waitMs / 1000));
@@ -68,19 +84,35 @@ export function Premiere({ room, me, isHost }: Props) {
           unlockAudio();
           const ctx = getAudioCtx();
           const startAt = ctx.currentTime + 0.06;
-          sourcesRef.current = schedulePrepared(ctx, prepared, startAt, { autoLevel: room.settings.autoLevel });
+          const nodes = schedulePrepared(ctx, prepared, startAt, { autoLevel: room.settings.autoLevel });
+          const backing = backingRef.current;
+          if (backing) {
+            // Own background track: play it from the audio context so the dub takes mix over it.
+            const src = ctx.createBufferSource();
+            src.buffer = backing;
+            src.connect(ctx.destination);
+            src.start(startAt);
+            nodes.push(src);
+            soundModeRef.current = 'backing';
+          } else {
+            soundModeRef.current = 'video';
+          }
+          sourcesRef.current = nodes;
           const v = videoRef.current;
           if (v) {
-            v.muted = true;
             try {
               v.currentTime = 0;
             } catch {
               /* ignore */
             }
+            v.muted = soundModeRef.current === 'backing';
+            v.volume = 0.95;
             void v.play().catch(() => undefined);
           }
           const startPerf = performance.now() + Math.max(0, (startAt - ctx.currentTime) * 1000);
           setPhase('playing');
+          const takeLines = takeLinesRef.current;
+          const useVideoSound = soundModeRef.current === 'video';
           const loop = () => {
             if (cancelled) return;
             const t = (performance.now() - startPerf) / 1000;
@@ -89,6 +121,18 @@ export function Premiere({ room, me, isHost }: Props) {
               setPhase('ended');
               if (v) v.pause();
               return;
+            }
+            if (useVideoSound && v) {
+              // Keep the clip's own sound (voice + background) audible; duck it under a played dub take.
+              let target = 0.95;
+              for (let i = 0; i < clip.lines.length; i++) {
+                const l = clip.lines[i];
+                if (t >= l.start && t < l.end && takeLines.has(i)) {
+                  target = 0.2;
+                  break;
+                }
+              }
+              v.volume = Math.max(0, Math.min(1, v.volume + (target - v.volume) * 0.25));
             }
             setTime(Math.max(0, t));
             rafRef.current = requestAnimationFrame(loop);
@@ -105,7 +149,10 @@ export function Premiere({ room, me, isHost }: Props) {
       timersRef.current = [];
       stopNodes(sourcesRef.current);
       const v = videoRef.current;
-      if (v) v.pause();
+      if (v) {
+        v.pause();
+        v.muted = true;
+      }
     };
     // Restart the whole playback pipeline when the pass or its start time changes.
   }, [passKey]);
@@ -207,7 +254,7 @@ export function Premiere({ room, me, isHost }: Props) {
       <div className="subtitle-bar" aria-live="polite">
         {captions && activeLine ? (
           <span>
-            <b style={{ color: activeChar?.color }}>{activeChar?.name}:</b> “{activeLine.text}”
+            <b style={{ color: activeChar?.color }}>{activeChar?.name}:</b> {activeLine.text.trim() ? `“${activeLine.text}”` : '♪ ♪'}
           </span>
         ) : (
           <span className="muted small">
@@ -218,7 +265,8 @@ export function Premiere({ room, me, isHost }: Props) {
 
       {missing > 0 && phase !== 'playing' && (
         <p className="small muted center">
-          🎧 {missing} {missing === 1 ? 'line has' : 'lines have'} no take this pass — those moments stay silent.
+          🎧 {missing} {missing === 1 ? 'line has' : 'lines have'} no take this pass —{' '}
+          {clip.backingUrl ? 'the background track plays on its own.' : 'the original voices stay in.'}
         </p>
       )}
 
@@ -233,7 +281,7 @@ export function Premiere({ room, me, isHost }: Props) {
                 <div className="speaker-actor">
                   voiced by <strong style={{ color: activePlayer.color }}>{activePlayer.name}</strong>
                   {activePlayerId === me ? ' (you!)' : ''}
-                  {activeTake ? ` · timing ${activeTake.score}` : ' · silent (no take)'}
+                  {activeTake ? ` · timing ${activeTake.score}` : ' · no take (original audio)'}
                 </div>
               </div>
             </div>

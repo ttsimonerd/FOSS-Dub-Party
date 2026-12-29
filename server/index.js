@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { createClipStore } from './clips.js';
+import { detectSpeechFile } from './speech.js';
 import { registerRealtime } from './realtime.js';
 import { createDiscordAuth } from './discord.js';
 import { startBot } from './bot.js';
@@ -89,6 +90,53 @@ app.get('/api/library', (_req, res) => {
   res.json({ folder: clipStore.folderDir, videos: clipStore.listLibraryFiles() });
 });
 
+// Talk-part detection (no AI): reads the audio with ffmpeg and finds loud speech parts.
+const segmentCache = new Map();
+let analyzeQueue = Promise.resolve();
+
+function queueAnalysis(task) {
+  const run = analyzeQueue.then(task, task);
+  analyzeQueue = run.catch(() => {});
+  return run;
+}
+
+async function sendSegments(res, file) {
+  let stat;
+  try {
+    stat = fs.statSync(file.full);
+  } catch {
+    return res.status(404).json({ error: 'Video not found.' });
+  }
+  const key = `${file.full}|${stat.mtimeMs}|${stat.size}`;
+  const cached = segmentCache.get(key);
+  if (cached) return res.json(cached);
+  try {
+    const result = await queueAnalysis(() => detectSpeechFile(file.full));
+    if (result.error) {
+      return res.status(result.code === 'ffmpeg-missing' ? 503 : 500).json({ error: result.error });
+    }
+    const payload = { segments: result.segments, duration: result.duration, reason: result.reason };
+    if (segmentCache.size > 60) segmentCache.clear();
+    segmentCache.set(key, payload);
+    res.json(payload);
+  } catch (err) {
+    console.error('[segments]', err);
+    res.status(500).json({ error: 'Could not find the talk parts. Add lines by hand.' });
+  }
+}
+
+app.get('/api/library/:filename/segments', (req, res) => {
+  const file = clipStore.resolveFolderVideo(String(req.params.filename || ''));
+  if (!file) return res.status(404).json({ error: 'That video is not in the clips folder.' });
+  void sendSegments(res, file);
+});
+
+app.get('/api/uploads/:filename/segments', (req, res) => {
+  const file = clipStore.resolveUploadFile(String(req.params.filename || ''));
+  if (!file) return res.status(404).json({ error: 'That uploaded video was not found. Upload it again.' });
+  void sendSegments(res, file);
+});
+
 // Save the script (characters + lines + timing) for a video in the clips folder.
 app.put('/api/library/:filename', express.json({ limit: '256kb' }), (req, res) => {
   const result = clipStore.saveFolderScript(String(req.params.filename || ''), req.body);
@@ -121,6 +169,10 @@ app.post(
     }
   },
 );
+
+// Uploaded videos that were never published are removed after a day.
+clipStore.pruneUploads(24);
+setInterval(() => clipStore.pruneUploads(24), 6 * 3600 * 1000).unref();
 
 app.post('/api/clips', express.json({ limit: '256kb' }), (req, res) => {
   const ownerToken = ownerTokenFrom(req);

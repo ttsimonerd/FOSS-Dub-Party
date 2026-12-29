@@ -25,6 +25,9 @@ ENV NODE_ENV=production \
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
+# ffmpeg is used only to read clip audio for talk-part detection (no AI).
+RUN apk add --no-cache ffmpeg
+
 COPY server ./server
 COPY clips ./clips
 COPY --from=build /app/dist ./dist

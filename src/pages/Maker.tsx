@@ -13,6 +13,7 @@ type FolderVideo = {
   videoUrl: string;
   title: string;
   hasScript: boolean;
+  backing?: string | null;
   script: {
     title: string;
     emoji: string;
@@ -23,6 +24,7 @@ type FolderVideo = {
   } | null;
 };
 type DraftLine = { key: string; charKey: string; text: string; start: number; end: number };
+type Segment = { start: number; end: number };
 
 const COLORS = ['#ffd23f', '#ff6fb5', '#35d4f0', '#4ade80', '#c084fc', '#fb923c', '#f87171', '#60a5fa'];
 const MAX_DURATION = 150; // 2:30 like a good party clip
@@ -70,7 +72,7 @@ function readVideoMeta(url: string): Promise<{ duration: number }> {
 }
 
 export function Maker({ navigate, profile }: Props) {
-  const [video, setVideo] = useState<{ file: File | null; url: string; ext: string; duration: number; filename?: string } | null>(null);
+  const [video, setVideo] = useState<{ file: File | null; url: string; ext: string; duration: number; filename?: string; remoteUrl?: string } | null>(null);
   const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
   const [folderDir, setFolderDir] = useState('');
   const [editingName, setEditingName] = useState<string | null>(null);
@@ -84,14 +86,63 @@ export function Maker({ navigate, profile }: Props) {
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [detecting, setDetecting] = useState(false);
   const [savedClip, setSavedClip] = useState<Clip | null>(null);
   const [custom, setCustom] = useState<Clip[]>([]);
   const [videoTime, setVideoTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const charsRef = useRef(chars);
+  charsRef.current = chars;
+  const videoUrlRef = useRef('');
+  const uploadRef = useRef<{ ext: string; promise: Promise<string> } | null>(null);
 
   const token = useMemo(() => getOwnerToken(), []);
+
+  async function requestSegments(endpoint: string): Promise<{ segments: Segment[]; duration?: number; reason?: string }> {
+    const res = await fetch(endpoint);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || 'Could not find the talk parts. Add lines by hand.');
+    return {
+      segments: Array.isArray(data.segments) ? (data.segments as Segment[]) : [],
+      duration: Number(data.duration) || undefined,
+      reason: typeof data.reason === 'string' ? data.reason : undefined,
+    };
+  }
+
+  /** Fill the Lines list from detected talk parts. Text stays empty and all lines go to the first character. */
+  function applyDetected(segments: Segment[], force = false): number {
+    if (!segments.length) return 0;
+    if (!force && linesRef.current.some((l) => l.text.trim())) return 0;
+    const charKey = charsRef.current[0]?.key || 'c1';
+    const mapped: DraftLine[] = segments.slice(0, 40).map((s) => {
+      const start = round5(Math.max(0, Math.min(MAX_DURATION - 0.3, s.start)));
+      const end = round5(Math.min(MAX_DURATION, Math.max(start + 0.3, s.end)));
+      return { key: nextKey(), charKey, text: '', start, end };
+    });
+    setLines(mapped);
+    setActiveKey(null);
+    return mapped.length;
+  }
+
+  function startUpload(file: File, ext: string): Promise<string> {
+    const promise = (async () => {
+      const res = await fetch(`/api/uploads?ext=${encodeURIComponent(ext)}`, {
+        method: 'POST',
+        headers: { 'content-type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error(data?.error || 'Upload failed.');
+      return String(data.url);
+    })();
+    uploadRef.current = { ext, promise };
+    promise.catch(() => undefined);
+    return promise;
+  }
 
   const loadCustom = useCallback(async () => {
     try {
@@ -150,28 +201,53 @@ export function Maker({ navigate, profile }: Props) {
       toast('That video is larger than 120 MB. Trim or compress it first.', 'err');
       return;
     }
+    const ext = extMatch[1].toLowerCase();
     const url = URL.createObjectURL(file);
+    let meta: { duration: number };
     try {
-      const meta = await readVideoMeta(url);
+      meta = await readVideoMeta(url);
       if (!Number.isFinite(meta.duration) || meta.duration < 1) throw new Error('bad duration');
       if (meta.duration > MAX_DURATION + 0.5) {
         URL.revokeObjectURL(url);
         toast(`Clips can be at most 2:30 long. This one is ${formatTime(meta.duration)}.`, 'err');
         return;
       }
-      setVideo({ file, url, ext: extMatch[1].toLowerCase(), duration: Math.min(MAX_DURATION, meta.duration) });
-      setEditingName(null);
-      if (!title) setTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
-      if (!lines.length) {
-        const first = chars[0]?.key || '';
-        setLines([{ key: nextKey(), charKey: first, text: '', start: 0, end: Math.min(2.5, Math.max(1, meta.duration - 0.2)) }]);
-        setActiveKey(null);
-      }
-      toast('Video loaded! Now mark your lines.', 'ok');
     } catch (err) {
       URL.revokeObjectURL(url);
       toast(err instanceof Error ? err.message : 'Could not load that video.', 'err');
+      return;
     }
+    const duration = Math.min(MAX_DURATION, meta.duration);
+    videoUrlRef.current = url;
+    setVideo({ file, url, ext, duration });
+    setEditingName(null);
+    setDetecting(true);
+    if (!title) setTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
+    if (!lines.length) {
+      const first = chars[0]?.key || '';
+      setLines([{ key: nextKey(), charKey: first, text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+      setActiveKey(null);
+    }
+    toast('Video loaded! Uploading it and finding the talk parts…', 'ok');
+    const uploadPromise = startUpload(file, ext);
+    void (async () => {
+      try {
+        const remote = await uploadPromise;
+        if (videoUrlRef.current !== url) return;
+        setVideo((v) => (v && v.url === url ? { ...v, remoteUrl: remote } : v));
+        const name = remote.split('/').pop() || '';
+        const data = await requestSegments(`/api/uploads/${encodeURIComponent(name)}/segments`);
+        if (videoUrlRef.current !== url) return;
+        const count = applyDetected(data.segments);
+        if (count) toast(`Found ${count} talk parts. Fix the timing, type the words if you like, and pick the speakers.`, 'ok');
+        else if (!data.segments.length) toast(data.reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
+      } catch (err) {
+        if (videoUrlRef.current !== url) return;
+        toast(err instanceof Error ? err.message : 'Could not upload the video.', 'err');
+      } finally {
+        if (videoUrlRef.current === url) setDetecting(false);
+      }
+    })();
   };
 
   /** Load a video from the clips/ folder into the editor (with its script if one exists). */
@@ -186,6 +262,8 @@ export function Maker({ navigate, profile }: Props) {
         return;
       }
     }
+    videoUrlRef.current = file.videoUrl;
+    uploadRef.current = null;
     setVideo({ file: null, url: file.videoUrl, ext: file.filename.split('.').pop()?.toLowerCase() || 'mp4', duration, filename: file.filename });
     setEditingName(file.title);
     setSavedClip(null);
@@ -210,6 +288,8 @@ export function Maker({ navigate, profile }: Props) {
           end: l.end,
         })),
       );
+      setActiveKey(null);
+      toast(`Editing “${file.title}”. Mark its lines and save the script.`, 'info');
     } else {
       setTitle(file.name.slice(0, 60));
       setEmoji('🎬');
@@ -219,9 +299,25 @@ export function Maker({ navigate, profile }: Props) {
         { key: 'c2', name: 'Character 2', emoji: '😎', color: COLORS[2] },
       ]);
       setLines([{ key: nextKey(), charKey: 'c1', text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+      setActiveKey(null);
+      setDetecting(true);
+      toast(`Editing “${file.title}”. Finding the talk parts…`, 'info');
+      const vid = file.videoUrl;
+      void (async () => {
+        try {
+          const data = await requestSegments(`/api/library/${encodeURIComponent(file.filename)}/segments`);
+          if (videoUrlRef.current !== vid) return;
+          const count = applyDetected(data.segments);
+          if (count) toast(`Found ${count} talk parts. Fix the timing, type the words if you like, and pick the speakers.`, 'ok');
+          else if (!data.segments.length) toast(data.reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
+        } catch (err) {
+          if (videoUrlRef.current !== vid) return;
+          toast(err instanceof Error ? err.message : 'Could not find the talk parts. Add lines by hand.', 'err');
+        } finally {
+          if (videoUrlRef.current === vid) setDetecting(false);
+        }
+      })();
     }
-    setActiveKey(null);
-    toast(`Editing “${file.title}”. Mark its lines and save the script.`, 'info');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -328,13 +424,57 @@ export function Maker({ navigate, profile }: Props) {
     setLines((prev) => prev.map((l) => (l.charKey === key ? { ...l, charKey: rest[0].key } : l)));
   };
 
+  /** Ask the server to find talk parts again for the loaded video (replaces the line timing). */
+  const detectTalkParts = async () => {
+    if (!video || detecting || saving) return;
+    setDetecting(true);
+    try {
+      let segments: Segment[] = [];
+      let reason: string | undefined;
+      if (video.filename) {
+        const data = await requestSegments(`/api/library/${encodeURIComponent(video.filename)}/segments`);
+        segments = data.segments;
+        reason = data.reason;
+      } else {
+        let remote = video.remoteUrl;
+        if (!remote && uploadRef.current && uploadRef.current.ext === video.ext) {
+          try {
+            remote = await uploadRef.current.promise;
+          } catch {
+            remote = '';
+          }
+        }
+        if (!remote && video.file) remote = await startUpload(video.file, video.ext);
+        if (remote) setVideo((v) => (v && v.url === video.url ? { ...v, remoteUrl: remote } : v));
+        if (!remote) throw new Error('Choose a video file first.');
+        const name = remote.split('/').pop() || '';
+        const data = await requestSegments(`/api/uploads/${encodeURIComponent(name)}/segments`);
+        segments = data.segments;
+        reason = data.reason;
+      }
+      if (videoUrlRef.current !== video.url) return;
+      if (!segments.length) {
+        toast(reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
+        return;
+      }
+      if (linesRef.current.length && !window.confirm('Replace the current lines with the talk parts found in the audio? Any text you typed will be lost.')) return;
+      if (videoUrlRef.current !== video.url) return;
+      const count = applyDetected(segments, true);
+      if (count) toast(`Found ${count} talk parts. Fix the timing, type the words if you like, and pick the speakers.`, 'ok');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not find the talk parts. Add lines by hand.', 'err');
+    } finally {
+      if (videoUrlRef.current === video?.url) setDetecting(false);
+    }
+  };
+
   const validate = (): string | null => {
     if (!video) return 'Load a video first.';
     if (title.trim().length < 1) return 'Give your clip a title.';
     if (chars.some((c) => !c.name.trim())) return 'Every character needs a name.';
     if (lines.length < 1) return 'Add at least one line.';
+    if (lines.length > 40) return 'Clips can have at most 40 lines. Merge or delete some.';
     for (const [i, l] of lines.entries()) {
-      if (!l.text.trim()) return `Line ${i + 1} needs some text.`;
       if (l.end - l.start < 0.2) return `Line ${i + 1}: the end must be after the start.`;
     }
     return null;
@@ -376,19 +516,24 @@ export function Maker({ navigate, profile }: Props) {
         });
       } else {
         if (!video.file) throw new Error('Choose a video file first.');
-        toast('Uploading your video…', 'info');
-        const up = await fetch(`/api/uploads?ext=${encodeURIComponent(video.ext)}`, {
-          method: 'POST',
-          headers: { 'content-type': video.file.type || 'application/octet-stream' },
-          body: video.file,
-        });
-        const upData = await up.json();
-        if (!up.ok) throw new Error(upData?.error || 'Upload failed.');
+        let remoteUrl = video.remoteUrl || '';
+        if (!remoteUrl && uploadRef.current && uploadRef.current.ext === video.ext) {
+          try {
+            remoteUrl = await uploadRef.current.promise;
+          } catch {
+            remoteUrl = '';
+          }
+        }
+        if (!remoteUrl) {
+          toast('Uploading your video…', 'info');
+          remoteUrl = await startUpload(video.file, video.ext);
+        }
+        if (videoUrlRef.current === video.url) setVideo((v) => (v && v.url === video.url ? { ...v, remoteUrl } : v));
         const payload = {
           title: title.trim(),
           emoji,
           tagline: tagline.trim(),
-          videoUrl: upData.url,
+          videoUrl: remoteUrl,
           duration: video.duration,
           characters: chars.map((c) => ({ name: c.name.trim(), emoji: c.emoji, color: c.color })),
           lines: linesPayload,
@@ -414,7 +559,10 @@ export function Maker({ navigate, profile }: Props) {
   };
 
   const resetAll = () => {
-    if (video?.url) URL.revokeObjectURL(video.url);
+    if (video?.url && video.url.startsWith('blob:')) URL.revokeObjectURL(video.url);
+    uploadRef.current = null;
+    videoUrlRef.current = '';
+    setDetecting(false);
     setVideo(null);
     setEditingName(null);
     setTitle('');
@@ -629,8 +777,9 @@ export function Maker({ navigate, profile }: Props) {
               </div>
               <p className="small muted">
                 Drop <code>.mp4</code>, <code>.webm</code> or <code>.m4v</code> videos into <code>clips/</code> on the server (or the mounted
-                folder in Docker){folderDir ? <> — <code>{folderDir}</code></> : null}. Each video needs a script (characters + lines) to be
-                playable.
+                folder in Docker){folderDir ? <> — <code>{folderDir}</code></> : null}. When you open a video that has no script yet, the talk
+                parts are found for you from the audio. Add a matching <code>&lt;name&gt;.backing.mp3</code> (or .wav / .ogg / .m4a) next to
+                the video to use your own background track at the premiere.
               </p>
               {folderVideos.length === 0 && <p className="small muted">No videos in the clips folder yet.</p>}
               <div className="custom-list">
@@ -644,6 +793,7 @@ export function Maker({ navigate, profile }: Props) {
                         {f.hasScript && f.script
                           ? ` · ${f.script.characters.length} ${plural(f.script.characters.length, 'role')} · ${f.script.lines.length} ${plural(f.script.lines.length, 'line')} · ${formatTime(f.script.duration)}`
                           : ' · needs a script'}
+                        {f.backing ? ' · backing track' : ''}
                       </span>
                     </div>
                     <button type="button" className="btn btn-sm btn-yellow" onClick={() => void editFolderVideo(f)} disabled={saving}>
@@ -776,12 +926,20 @@ export function Maker({ navigate, profile }: Props) {
                   <span className="eyebrow">Step 4</span>
                   <h3>Lines <span className="count-badge">{lines.length}</span></h3>
                 </div>
-                <button type="button" className="btn btn-sm btn-cyan" onClick={addLine} disabled={!video || lines.length >= 40}>
-                  ＋ Add line at {videoTime.toFixed(1)}s
-                </button>
+                <div className="btn-row wrap">
+                  <button type="button" className="btn btn-sm" onClick={() => void detectTalkParts()} disabled={!video || detecting || saving}>
+                    {detecting ? 'Finding talk parts…' : '🔍 Find talk parts'}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-cyan" onClick={addLine} disabled={!video || lines.length >= 40}>
+                    ＋ Add line at {videoTime.toFixed(1)}s
+                  </button>
+                </div>
               </div>
               {!video && <p className="small muted">Load a video first, then add lines and mark when each one starts and ends.</p>}
               {video && lines.length === 0 && <p className="small muted">No lines yet. Add one at the playhead!</p>}
+              {video && lines.length > 0 && !lines.some((l) => l.text.trim()) && (
+                <p className="small muted">Talk parts found from the audio. Text is optional — actors hear the original line before they record.</p>
+              )}
               <div className="draft-lines">
                 {lines.map((l, i) => {
                   const isActive = l.key === activeKey;
@@ -897,7 +1055,10 @@ export function Maker({ navigate, profile }: Props) {
                   );
                 })}
               </div>
-              <p className="small muted">Lines play in start-time order. Keep each line short enough to fit its timing window — actors get a lead-in and must finish by the end cue.</p>
+              <p className="small muted">
+                Lines play in start-time order. Keep each line short enough to fit its timing window — actors get a lead-in and must finish by the end cue.
+                Text is optional: leave it empty and the actor just listens to the original line before recording.
+              </p>
             </section>
 
             <div className="maker-save">
