@@ -202,6 +202,12 @@ export function ThemeBar() {
     setCalm(on);
     saveReducedMotion(on);
   };
+  const moveTheme = (delta: number) => {
+    const idx = THEMES.findIndex((t) => t.id === theme);
+    const next = THEMES[(idx + delta + THEMES.length) % THEMES.length];
+    pickTheme(next.id);
+    document.getElementById(`theme-${next.id}`)?.focus();
+  };
   return (
     <div className="pref-bar">
       <div className="pref-title">Appearance</div>
@@ -213,11 +219,22 @@ export function ThemeBar() {
           {THEMES.map((t) => (
             <button
               key={t.id}
+              id={`theme-${t.id}`}
               type="button"
               role="radio"
               aria-checked={theme === t.id}
+              tabIndex={theme === t.id ? 0 : -1}
               className={cls('theme-swatch', theme === t.id && 'is-active')}
               onClick={() => pickTheme(t.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  moveTheme(1);
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  moveTheme(-1);
+                }
+              }}
               title={t.hint}
             >
               <span className="theme-preview" style={{ background: t.bg }} aria-hidden="true">
