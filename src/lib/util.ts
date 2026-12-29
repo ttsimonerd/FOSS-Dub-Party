@@ -100,6 +100,8 @@ export function saveTheme(id: ThemeId) {
   applyTheme(id);
 }
 
+export const MOTION_EVENT = 'dubparty:motion';
+
 export function loadReducedMotion(): boolean {
   try {
     return localStorage.getItem('dubparty.motion') === 'reduced';
@@ -112,6 +114,16 @@ export function applyReducedMotion(on: boolean) {
   document.documentElement.setAttribute('data-motion', on ? 'reduced' : 'full');
 }
 
+/** Saved switch or the OS preference: both mean the visitor asked for less motion. */
+export function reducedMotionActive(): boolean {
+  if (loadReducedMotion()) return true;
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export function saveReducedMotion(on: boolean) {
   try {
     localStorage.setItem('dubparty.motion', on ? 'reduced' : 'full');
@@ -119,6 +131,7 @@ export function saveReducedMotion(on: boolean) {
     /* private mode: ignore */
   }
   applyReducedMotion(on);
+  window.dispatchEvent(new Event(MOTION_EVENT));
 }
 
 export function loadProfile(): Profile {

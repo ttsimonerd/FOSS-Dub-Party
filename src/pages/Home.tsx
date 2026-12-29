@@ -3,7 +3,7 @@ import type { Clip, MicPrefs, Profile, PublicRoom } from '../types';
 import type { DiscordUser } from '../App';
 import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
-import { cls, formatTime, plural } from '../lib/util';
+import { cls, formatTime, plural, MOTION_EVENT, reducedMotionActive } from '../lib/util';
 import { Avatar, EmojiPicker, Modal, ThemeBar } from '../components/Bits';
 import { Stage } from '../components/Stage';
 import { MicSettings } from '../components/MicSettings';
@@ -38,10 +38,19 @@ function HeroStage({ clip }: { clip: Clip }) {
     } catch {
       /* ignore */
     }
-    void v.play().catch(() => undefined);
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncPlayback = () => {
+      if (reducedMotionActive()) v.pause();
+      else void v.play().catch(() => undefined);
+    };
+    syncPlayback();
+    window.addEventListener(MOTION_EVENT, syncPlayback);
+    media.addEventListener?.('change', syncPlayback);
     const id = window.setInterval(() => setT(v.currentTime || 0), 80);
     return () => {
       window.clearInterval(id);
+      window.removeEventListener(MOTION_EVENT, syncPlayback);
+      media.removeEventListener?.('change', syncPlayback);
       v.pause();
     };
   }, [clip.id]);
