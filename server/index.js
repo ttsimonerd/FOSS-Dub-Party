@@ -87,7 +87,7 @@ function ownerTokenFrom(req) {
 
 // Folder clips: list every video in the clips folder (with its script, if written yet).
 app.get('/api/library', (_req, res) => {
-  res.json({ folder: clipStore.folderDir, videos: clipStore.listLibraryFiles() });
+  res.json({ videos: clipStore.listLibraryFiles() });
 });
 
 // Talk-part detection (no AI): reads the audio with ffmpeg and finds loud speech parts.

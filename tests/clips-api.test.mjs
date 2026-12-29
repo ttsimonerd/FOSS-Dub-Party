@@ -83,7 +83,8 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
 
   // The editor lists every video in the folder, with its script when one exists.
   let lib = await (await fetch(`${srv.base}/api/library`)).json();
-  assert.equal(lib.folder, srv.clipsDir);
+  assert.equal('folder' in lib, false, 'the server folder path is not exposed');
+  assert.equal(JSON.stringify(lib).includes(srv.clipsDir), false, 'no absolute clips path in the public library response');
   assert.equal(lib.videos.length, 2);
   const dung = lib.videos.find((v) => v.filename === 'dungeon-intern.mp4');
   assert.equal(dung.hasScript, true);

@@ -74,7 +74,6 @@ function readVideoMeta(url: string): Promise<{ duration: number }> {
 export function Maker({ navigate, profile }: Props) {
   const [video, setVideo] = useState<{ file: File | null; url: string; ext: string; duration: number; filename?: string; remoteUrl?: string } | null>(null);
   const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
-  const [folderDir, setFolderDir] = useState('');
   const [editingName, setEditingName] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [emoji, setEmoji] = useState('🎬');
@@ -160,7 +159,6 @@ export function Maker({ navigate, profile }: Props) {
       const res = await fetch('/api/library');
       const data = await res.json();
       setFolderVideos(Array.isArray(data.videos) ? (data.videos as FolderVideo[]) : []);
-      setFolderDir(typeof data.folder === 'string' ? data.folder : '');
     } catch {
       /* ignore */
     }
@@ -808,7 +806,7 @@ export function Maker({ navigate, profile }: Props) {
               </div>
               <p className="small muted">
                 Drop <code>.mp4</code>, <code>.webm</code> or <code>.m4v</code> videos into <code>clips/</code> on the server (or the mounted
-                folder in Docker){folderDir ? <> — <code>{folderDir}</code></> : null}. When you open a video that has no script yet, the talk
+                folder in Docker). When you open a video that has no script yet, the talk
                 parts are found for you from the audio. Add a matching <code>&lt;name&gt;.backing.mp3</code> (or .wav / .ogg / .m4a) next to
                 the video to use your own background track at the premiere.
               </p>
