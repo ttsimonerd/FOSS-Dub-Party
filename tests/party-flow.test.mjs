@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startServer, Peer, uploadOwnTakes, sleep } from './helpers.mjs';
 
 test('two-player party: free-for-all takes, global starring, single premiere, voting, results, next round', async (t) => {
@@ -592,4 +596,154 @@ test('free-for-all: a dropped player gets a short grace, then the premiere start
   b.close();
   st = await a.waitFor((s) => s.phase === 'premiere', 'premiere after the disconnect grace', 4000);
   assert.ok(st.premiere.endsAt > st.premiere.premiereAt);
+});
+
+/** A small mono 16 kHz WAV sine tone: a real take that ffmpeg can decode. */
+function wavTone({ seconds = 0.7, freq = 880, rate = 16000, volume = 0.35 } = {}) {
+  const samples = Math.round(seconds * rate);
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    const fade = Math.min(1, i / 80, (samples - 1 - i) / 80);
+    const value = Math.sin((2 * Math.PI * freq * i) / rate) * volume * fade;
+    data.writeInt16LE(Math.round(value * 32767), i * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+test('dub MP4 download: mixes the chosen takes into a real clip with ffmpeg', async (t) => {
+  const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+  if (spawnSync(ffmpeg, ['-version']).status !== 0) {
+    t.skip('ffmpeg is not available on this machine');
+    return;
+  }
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-export-test-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+
+  // A real clip with a silent audio track: any sound in the export must come from the takes.
+  const clipFile = path.join(work, 'silent-scene.mp4');
+  const made = spawnSync(
+    ffmpeg,
+    [
+      '-y', '-v', 'error',
+      '-f', 'lavfi', '-i', 'color=c=navy:s=160x90:d=2:r=10',
+      '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000',
+      '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+      clipFile,
+    ],
+    { encoding: 'utf8' },
+  );
+  if (made.status !== 0) {
+    t.skip(`ffmpeg cannot build the test clip here: ${made.stderr}`);
+    return;
+  }
+
+  const srv = await startServer();
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  // Publish the real clip as a community clip (the fixture videos are placeholders).
+  const upload = await fetch(`${srv.base}/api/uploads?ext=mp4`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: fs.readFileSync(clipFile),
+  });
+  assert.equal(upload.status, 200);
+  const { url } = await upload.json();
+  const published = await fetch(`${srv.base}/api/clips`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-owner-token': 'export-test-owner-token' },
+    body: JSON.stringify({
+      title: 'Silent Export Scene',
+      emoji: '🎬',
+      videoUrl: url,
+      duration: 2,
+      lines: [
+        { text: 'First line', start: 0.2, end: 0.9 },
+        { text: 'Second line', start: 1.1, end: 1.8 },
+      ],
+    }),
+  });
+  assert.equal(published.status, 201);
+  const clip = (await published.json()).clip;
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: clip.id });
+  const code = created.code;
+  const A = created.playerId;
+
+  const missingRoom = await fetch(`${srv.base}/api/rooms/ZZZZ/dub.mp4`);
+  assert.equal(missingRoom.status, 404, 'unknown party is a 404');
+  const tooEarly = await fetch(`${srv.base}/api/rooms/${code}/dub.mp4`);
+  assert.equal(tooEarly.status, 409, 'no MP4 before the dub is finished');
+  assert.match((await tooEarly.json()).error, /not ready/i);
+
+  const joined = await b.ok('room:join', { code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  const B = joined.playerId;
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+  await a.ok('room:startRecording');
+  let st = await a.waitFor((s) => s.phase === 'recording', 'recording');
+
+  const wavUpload = (peer, lineIndex, freq, offsetMs = 0) =>
+    peer.ok('take:upload', {
+      lineIndex,
+      mime: 'audio/wav',
+      buffer: wavTone({ freq }),
+      durationMs: 700,
+      score: 85,
+      onsetMs: 40,
+      endMs: 650,
+      offsetMs,
+    });
+  await wavUpload(a, 0, 330);
+  const benLine0 = await wavUpload(b, 0, 880);
+  await b.ok('take:star', { takeId: benLine0.takeId });
+  await wavUpload(b, 1, 660, 40);
+  st = await a.waitFor((s) => s.takes.length === 3, 'three real takes');
+  assert.equal(st.takes.find((tk) => tk.id === benLine0.takeId)?.starred, true, 'Ben take is starred for line 0');
+
+  await a.ok('player:done');
+  await b.ok('player:done');
+  st = await a.waitFor((s) => s.phase === 'premiere', 'premiere');
+  await a.ok('premiere:skip');
+  st = await a.waitFor((s) => s.phase === 'voting', 'voting');
+  await a.ok('vote:best', { playerId: B });
+  await b.ok('vote:best', { playerId: A });
+  st = await a.waitFor((s) => s.phase === 'results', 'results', 6000);
+  assert.ok(st.results);
+
+  const res = await fetch(`${srv.base}/api/rooms/${code}/dub.mp4`);
+  const body = Buffer.from(await res.arrayBuffer());
+  assert.equal(res.status, 200, `MP4 export failed: ${res.status} ${body.toString('utf8').slice(0, 200)}`);
+  assert.match(res.headers.get('content-type') || '', /video\/mp4/i);
+  assert.match(res.headers.get('content-disposition') || '', /attachment;.*dub-party-.*\.mp4/i);
+  assert.ok(body.length > 1000, 'MP4 is too small');
+  assert.equal(body.subarray(4, 8).toString('latin1'), 'ftyp', 'MP4 has a valid header');
+
+  const outFile = path.join(work, 'export.mp4');
+  fs.writeFileSync(outFile, body);
+  const probe = spawnSync(ffmpeg, ['-hide_banner', '-i', outFile, '-vn', '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' });
+  const info = probe.stderr || '';
+  assert.match(info, /Video: h264/, 'export has an H.264 video stream');
+  assert.match(info, /Audio: aac/, 'export has an AAC audio stream');
+  const maxDb = Number((/max_volume:\s*(-?[\d.]+)\s*dB/.exec(info) || [])[1]);
+  assert.ok(Number.isFinite(maxDb) && maxDb > -40, `the silent clip export should carry the takes (max_volume ${maxDb} dB)`);
 });

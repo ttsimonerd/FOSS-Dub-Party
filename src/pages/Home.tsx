@@ -3,6 +3,7 @@ import type { Clip, MicPrefs, Profile, PublicRoom } from '../types';
 import type { DiscordUser } from '../App';
 import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
+import { loadStats } from '../lib/stats';
 import { cls, formatTime, plural, MOTION_EVENT, reducedMotionActive } from '../lib/util';
 import { Avatar, EmojiPicker, Modal, ThemeBar } from '../components/Bits';
 import { Stage } from '../components/Stage';
@@ -67,6 +68,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
   const [busy, setBusy] = useState<string | null>(null);
   const [showMic, setShowMic] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [stats] = useState(() => loadStats());
   const codeRef = useRef<HTMLInputElement | null>(null);
 
   // Clip library comes from the server: videos in the clips/ folder + community clips.
@@ -251,6 +253,31 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
           </div>
         </section>
 
+        <section className="home-stats" aria-label="Your local stats">
+          <div className="home-stats-head">
+            <span className="eyebrow">Your stats</span>
+            <span className="small muted">Saved in this browser only</span>
+          </div>
+          <div className="stats-grid">
+            <div className="stat-card">
+              <span className="stat-value">{stats.games}</span>
+              <span className="stat-label">Games played</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-value">{stats.bestVoiceWins}</span>
+              <span className="stat-label">Best Voice wins</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-value">{stats.bestScore}</span>
+              <span className="stat-label">Best Dub Score</span>
+            </div>
+            <div className="stat-card" title="Best Voice wins in a row. Solo runs do not break the streak.">
+              <span className="stat-value">{stats.winStreak > 0 ? `🔥 ${stats.winStreak}` : '0'}</span>
+              <span className="stat-label">Win streak</span>
+            </div>
+          </div>
+        </section>
+
         <section id="play" className="play-section">
           <div className="section-head">
             <span className="eyebrow">Get in the booth</span>
@@ -403,7 +430,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               <span className="step-num">4</span>
               <div>
                 <h3>Premiere, vote, laugh</h3>
-                <p>The finished dub plays on every screen, in sync, with subtitles and emoji reactions on keys 1–5. Then the room votes Best Voice while Dub Score rates only your timing. Download the dub as a WAV and go again.</p>
+                <p>The finished dub plays on every screen, in sync, with subtitles and emoji reactions on keys 1–5. Then the room votes Best Voice while Dub Score rates only your timing. Download the dub as a WAV or MP4, save a share card, and go again.</p>
               </div>
             </li>
           </ol>

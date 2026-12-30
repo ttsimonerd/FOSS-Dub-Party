@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { RoomState } from '../types';
 import { act } from '../lib/actions';
 import { downloadBlob, renderDubWav, safeFilePart } from '../lib/audio';
+import { recordRoundResult } from '../lib/stats';
+import { renderShareCard } from '../lib/shareCard';
 import { toast } from '../lib/toast';
 import { Avatar, Progress } from './Bits';
 import { ReactionBar, useReactionKeys } from './ReactionLayer';
@@ -13,8 +15,16 @@ export function Results({ room, me, isHost }: Props) {
   const res = room.results!;
   const clip = room.clip;
   const [downloading, setDownloading] = useState(false);
+  const [mp4Busy, setMp4Busy] = useState(false);
+  const [cardBusy, setCardBusy] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
   useReactionKeys(true);
+
+  useEffect(() => {
+    // Count this finished round once and keep local player stats in the browser.
+    recordRoundResult(room, me);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.code, res.finishedAt, me]);
 
   const candidates = room.candidates.map((id) => playerById(room, id)).filter((p) => p !== null);
   const scores = [...res.dubScores].sort((a, b) => b.score - a.score || b.takesCounted - a.takesCounted);
@@ -31,6 +41,47 @@ export function Results({ room, me, isHost }: Props) {
       toast('Could not render the download. Some takes may not be playable in this browser.', 'err');
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const downloadMp4 = async () => {
+    if (mp4Busy) return;
+    setMp4Busy(true);
+    toast('Mixing the clip and your takes into an MP4…', 'info');
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(room.code)}/dub.mp4`);
+      if (!response.ok) {
+        let message = 'Could not build the video. Try the WAV download instead.';
+        try {
+          const data = (await response.json()) as { error?: string };
+          if (data?.error) message = data.error;
+        } catch {
+          /* not a JSON error */
+        }
+        toast(message, 'err');
+        return;
+      }
+      const blob = await response.blob();
+      downloadBlob(blob, `dub-party-${safeFilePart(clip.id)}.mp4`);
+      toast('Video ready — check your downloads folder!', 'ok');
+    } catch {
+      toast('Could not download the video. Check your connection and try again.', 'err');
+    } finally {
+      setMp4Busy(false);
+    }
+  };
+
+  const downloadCard = async () => {
+    if (cardBusy) return;
+    setCardBusy(true);
+    try {
+      const blob = await renderShareCard(room, me);
+      downloadBlob(blob, `dub-party-${safeFilePart(clip.id)}-results.png`);
+      toast('Share card ready — check your downloads folder!', 'ok');
+    } catch {
+      toast('Could not draw the share card. Try another browser.', 'err');
+    } finally {
+      setCardBusy(false);
     }
   };
 
@@ -147,24 +198,33 @@ export function Results({ room, me, isHost }: Props) {
         <div className="card-head">
           <div>
             <span className="eyebrow">Take it home</span>
-            <h3>⬇️ Download your dub</h3>
+            <h3>⬇️ Download &amp; share</h3>
           </div>
-          <span className="small muted">WAV audio · built in your browser</span>
+          <span className="small muted">Video, audio and a results card</span>
         </div>
         <div className="btn-row wrap">
           {(() => {
             const silent = buildSchedule(room).filter((s) => !s.take).length;
             return (
-              <button type="button" className="btn btn-cyan" onClick={() => void download()} disabled={downloading}>
-                {downloading ? 'Mixing…' : '⬇️ Download full cut.wav'}
-                {silent > 0 ? ` (${silent} silent)` : ''}
-              </button>
+              <>
+                <button type="button" className="btn btn-cyan" onClick={() => void downloadMp4()} disabled={mp4Busy}>
+                  {mp4Busy ? 'Rendering video…' : '🎬 Download dubbed video (MP4)'}
+                </button>
+                <button type="button" className="btn" onClick={() => void download()} disabled={downloading}>
+                  {downloading ? 'Mixing…' : '⬇️ Download full cut.wav'}
+                  {silent > 0 ? ` (${silent} silent)` : ''}
+                </button>
+                <button type="button" className="btn" onClick={() => void downloadCard()} disabled={cardBusy}>
+                  {cardBusy ? 'Drawing…' : '🖼️ Save results card (PNG)'}
+                </button>
+              </>
             );
           })()}
           <ReactionBar />
         </div>
         <p className="small muted">
-          The WAV contains every chosen take placed at its line start. Uploaded clips are audio-only here — the video stays untouched.
+          MP4: the clip with your chosen takes mixed by the server (needs ffmpeg). WAV: audio-only, built in your browser. PNG: a
+          results card with the clip title and winners.
         </p>
       </section>
 

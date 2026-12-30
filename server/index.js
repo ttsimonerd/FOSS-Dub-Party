@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { Server } from 'socket.io';
 import { createClipStore } from './clips.js';
 import { detectSpeechFile } from './speech.js';
+import { buildDubVideo, cleanupDubVideo } from './video-export.js';
 import { registerRealtime } from './realtime.js';
 import { createDiscordAuth } from './discord.js';
 import { startBot } from './bot.js';
@@ -242,6 +243,46 @@ app.get('/api/takes/:id', (req, res) => {
   res.setHeader('Content-Length', take.buffer.length);
   res.setHeader('Cache-Control', 'private, max-age=3600');
   res.end(take.buffer);
+});
+
+// Mix the chosen takes into the clip with ffmpeg and download one MP4.
+let exportQueue = Promise.resolve();
+function queueExport(task) {
+  const run = exportQueue.then(task, task);
+  exportQueue = run.catch(() => {});
+  return run;
+}
+
+app.get('/api/rooms/:code/dub.mp4', async (req, res) => {
+  try {
+    const code = String(req.params.code || '').toUpperCase();
+    const room = /^[A-Z]{4}$/.test(code) ? realtime.rooms.get(code) : null;
+    if (!room) return res.status(404).json({ error: 'That party has closed.' });
+    if (!['premiere', 'voting', 'results'].includes(room.phase)) {
+      return res.status(409).json({ error: 'The dub is not ready yet. Finish the recording first.' });
+    }
+    const chosen = realtime.premiereTakes(room);
+    if (!chosen.length) return res.status(409).json({ error: 'No takes have been recorded for this round yet.' });
+    const videoFile = clipStore.resolveFileByUrl(room.clip.videoUrl);
+    if (!videoFile) return res.status(404).json({ error: 'The clip video file is missing.' });
+    const backingFile = room.clip.backingUrl ? clipStore.resolveFileByUrl(room.clip.backingUrl) : null;
+    const result = await queueExport(() =>
+      buildDubVideo({ videoFile, backingFile, clip: room.clip, takes: chosen, autoLevel: room.settings.autoLevel }),
+    );
+    if (result.error) {
+      return res.status(result.code === 'ffmpeg-missing' ? 503 : 500).json({ error: result.error });
+    }
+    const safeName = `dub-party-${String(room.clip.id || room.code).replace(/[^a-z0-9-_]+/gi, '-').slice(0, 40) || room.code}.mp4`;
+    res.setHeader('Cache-Control', 'no-store');
+    res.download(result.file, safeName, (err) => {
+      cleanupDubVideo(result);
+      if (err && !res.headersSent) res.status(500).json({ error: 'Could not send the video.' });
+      else if (err) console.error('[dub-export] send failed:', err.message);
+    });
+  } catch (err) {
+    console.error('[dub-export]', err);
+    if (!res.headersSent) res.status(500).json({ error: 'Could not build the video.' });
+  }
 });
 
 // ------------------------------------------------------------- static client

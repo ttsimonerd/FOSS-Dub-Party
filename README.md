@@ -27,7 +27,7 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 - **Free-for-all lines** — every active player sees every line and can record any of them. No characters, roles or casting. Late joiners watch the current round as spectators.
 - **Green room + Reaction Duel mini-game** — finished players chat, spam emoji, and play a reflex mini-game while the others record.
 - **Synced premiere** — one cut of the dub plays on every screen at the same time, with subtitles, a "now speaking" panel, and keyboard emoji reactions (keys 1–5).
-- **Voting & results** — Best Voice, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, and a **WAV download** of the full cut.
+- **Voting & results** — Best Voice, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, a **WAV download** of the full cut, a **dubbed video (MP4) download** mixed on the server with ffmpeg, and a **PNG share card** with the clip title and winners. Your games played, Best Voice wins, best Dub Score and win streak stay in your browser and show on the home page.
 - **Solo run** — voice every line yourself, then watch your own premiere and chase a 100 Dub Score.
 - **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
 - **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI writes clean subtitles, picks the best part of long videos, writes the title/tagline/emoji, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
@@ -152,7 +152,7 @@ docker run -d --name dub-party -p 3000:3000 \
 | `DISCORD_GUILD_ID` | — | Optional server (guild) id. Registers `/dub` in that server immediately and uses it for server nicknames/avatars. |
 | `DISCORD_BOT_DISABLED` | — | Set to `1` to keep this server process from starting the bot (for example when the bot runs elsewhere) while `/api/discord/room` stays available. |
 | `INTERNAL_URL` | `http://127.0.0.1:$PORT` | Where the bot process reaches the Dub Party server. |
-| `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary used for talk-part detection and the Clip Packer (the Docker image already has it). |
+| `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary used for talk-part detection, the MP4 dub download and the Clip Packer (the Docker image already has it). |
 | `DEEPGRAM_API_KEY` | — | **Clip Packer CLI only.** Deepgram key for cloud speech-to-text. Without it (and without `--local`), the packer tries local WhisperX. |
 | `PACK_LLM_KEY` | `OPENAI_API_KEY` | **Clip Packer CLI only.** Optional key for an OpenAI-compatible chat model (best-part pick + clip metadata). Not needed for a local Ollama URL. |
 | `PACK_LLM_URL` | `https://api.openai.com/v1/chat/completions` | **Clip Packer CLI only.** Chat completions endpoint. With `--local` and no `PACK_LLM_URL`, it defaults to Ollama at `http://127.0.0.1:11434/v1/chat/completions`. |
@@ -207,7 +207,7 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=20
 4. **Green room** — while others finish, chat, send emoji bursts, or start a **Reaction Duel**: tap as soon as the button turns green. Tapping early is a false start.
 5. **Premiere** — the whole room watches one cut in sync. Use keys `1`–`5` for flying emoji reactions.
 6. **Vote** — vote for **Best Voice** (not yourself). Voting closes automatically when everyone has voted (or after 90 seconds); the host can close it early. Solo runs skip voting.
-7. **Results** — Best Voice, the **Dub Score** timing leaderboard, and a **WAV download** of the full cut. The host starts the next round with the same players; swap the clip and go again.
+7. **Results** — Best Voice, the **Dub Score** timing leaderboard, a **WAV download** of the full cut, an **MP4 download** of the dubbed video (the clip with your takes mixed in; the server needs ffmpeg), and a **share card** PNG to post with friends. The host starts the next round with the same players; swap the clip and go again.
 
 ### Tips for good takes
 
@@ -248,7 +248,7 @@ Only upload videos you have the right to share. Keep it friendly.
 - **With a backing file**, the premiere plays your own background track instead and keeps the video muted. Put it in `clips/` next to the video with the same name plus `.backing`, for example `my-scene.mp4` + `my-scene.backing.mp3` (also `.wav`, `.ogg`, `.m4a`, `.aac`, `.opus`, `.flac`). Dub takes mix over the track; unrecorded lines just play the track.
 - **Text is optional** — a line with only `start` and `end` is valid. Players listen to the original line and record over it; the premiere subtitles show `♪ ♪` for lines without text.
 
-Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; for local runs install ffmpeg or set `FFMPEG_PATH` (see `.env.example`).
+Auto talk-part detection and the results-screen MP4 download use `ffmpeg`. The Docker image already includes it; for local runs install ffmpeg or set `FFMPEG_PATH` (see `.env.example`).
 
 ---
 
@@ -359,6 +359,7 @@ This shows ffmpeg, Deepgram, WhisperX and the LLM endpoint, and lists whether yo
 │   ├── index.js        Express 5 + Socket.IO server: API, uploads, takes, static client, SPA fallback
 │   ├── realtime.js     Authoritative room state machine (lobby → recording → premiere → voting → results)
 │   ├── clips.js        Clip library: folder clips (videos + JSON scripts) + community clips & uploads
+│   ├── video-export.js Server-side MP4 download: ffmpeg mixes the clip audio/backing track with the chosen takes
 │   ├── discord.js      Optional Discord OAuth login, signed session cookie, /api/auth/*
 │   └── bot.js          Optional Discord bot: /dub slash command → room for the voice channel
 ├── clips/
@@ -422,7 +423,7 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 
 ## 🔒 Privacy & operational notes
 
-- **No accounts, no analytics, no third-party requests** — unless you choose to log in with Discord. Your stage name, emoji, colour, chosen theme, reduced-motion setting and mic preferences live in `localStorage`; your seat token lives in `sessionStorage`.
+- **No accounts, no analytics, no third-party requests** — unless you choose to log in with Discord. Your stage name, emoji, colour, chosen theme, reduced-motion setting, mic preferences and local game stats (games played, Best Voice wins, best Dub Score, win streak) live in `localStorage`; your seat token lives in `sessionStorage`.
 - **Optional Discord login:** when enabled and used, Discord receives the OAuth request; this server stores your Discord id, username, display name, guild nickname and avatar URL in a signed HttpOnly cookie. Avatars are loaded from `cdn.discordapp.com` (only URLs on that host are accepted); the server never talks to Discord except for the OAuth token/profile exchange and for the optional bot connection. Log out to delete the cookie from your browser.
 - **Uploaded videos and community clips are public** on your server (served from `/uploads/…`) and can be listed by anyone using the same server. Clip deletion requires the creator token stored in the creator's browser.
 - **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 40 lines per custom clip, 500 custom clips.

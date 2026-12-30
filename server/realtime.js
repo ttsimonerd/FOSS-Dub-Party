@@ -662,6 +662,21 @@ export function registerRealtime({ io, clipStore, takes }) {
     return chosen;
   }
 
+  /** The take that plays for each line at the premiere (starred wins, otherwise the newest). */
+  function premiereTakes(room) {
+    const chosen = [];
+    for (let idx = 0; idx < room.clip.lines.length; idx++) {
+      const all = [...room.takes.values()].filter((t) => t.lineIndex === idx);
+      if (!all.length) continue;
+      const starred = all.filter((t) => t.starred).sort((a, b) => b.createdAt - a.createdAt);
+      const take = starred[0] || [...all].sort((a, b) => b.createdAt - a.createdAt)[0];
+      const stored = takes.get(take.id);
+      if (!stored) continue;
+      chosen.push({ lineIndex: idx, line: room.clip.lines[idx], take, buffer: stored.buffer, mime: stored.mime });
+    }
+    return chosen;
+  }
+
   function computeResults(room) {
     const clip = room.clip;
     const candidates = candidateIds(room);
@@ -1342,5 +1357,5 @@ export function registerRealtime({ io, clipStore, takes }) {
   }, 10 * 60_000);
   sweeper.unref?.();
 
-  return { rooms, publicRooms, createDiscordRoom };
+  return { rooms, publicRooms, createDiscordRoom, premiereTakes };
 }

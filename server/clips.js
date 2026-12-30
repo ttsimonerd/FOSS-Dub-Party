@@ -108,6 +108,32 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
     return { filename: clean, full };
   }
 
+  /** Resolve a public clip or backing URL (/clips/... or /uploads/...) to a local file path. */
+  function resolveFileByUrl(url) {
+    const clean = String(url || '');
+    if (clean.startsWith('/uploads/')) {
+      const file = resolveUploadFile(clean.slice('/uploads/'.length));
+      return file ? file.full : null;
+    }
+    if (clean.startsWith('/clips/')) {
+      let name = '';
+      try {
+        name = decodeURIComponent(clean.slice('/clips/'.length));
+      } catch {
+        return null;
+      }
+      if (!name || name !== path.basename(name) || name.startsWith('.')) return null;
+      if (!VIDEO_EXT.test(name) && !BACKING_EXT.test(name)) return null;
+      const full = path.join(folderDir, name);
+      try {
+        if (fs.statSync(full).isFile()) return full;
+      } catch {
+        /* missing file */
+      }
+    }
+    return null;
+  }
+
   /** Delete uploaded videos that no community clip uses and that are older than maxAgeHours. */
   function pruneUploads(maxAgeHours = 24) {
     const used = new Set(custom.map((c) => path.basename(String(c.videoUrl || ''))).filter(Boolean));
@@ -278,6 +304,7 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
     publicCustomClip,
     resolveFolderVideo,
     resolveUploadFile,
+    resolveFileByUrl,
     pruneUploads,
     refresh() {
       try {

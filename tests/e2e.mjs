@@ -44,7 +44,7 @@ async function shot(page, name) {
 }
 
 async function newPlayer(browser, base, profile) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   await context.grantPermissions(['microphone'], { origin: base });
   await context.addInitScript((p) => {
     localStorage.setItem('dubparty.profile', JSON.stringify(p));
@@ -174,8 +174,44 @@ async function main() {
     await ben.waitForSelector('.results', { timeout: 8000 });
     await ana.waitForTimeout(500);
     await shot(ana, 'results');
+    await ana.locator('.results-extra').scrollIntoViewIfNeeded();
+    await shot(ana, 'results-downloads');
     await shot(ben, 'results-guest');
     done('results shown');
+
+    step('Results share card downloads as a PNG and local stats are saved');
+    {
+      const [download] = await Promise.all([
+        ana.waitForEvent('download'),
+        ana.getByRole('button', { name: /Save results card/i }).click(),
+      ]);
+      await download.saveAs(path.join(SHOT_DIR, 'share-card.png'));
+      const cardFile = await download.path();
+      const png = fs.readFileSync(cardFile);
+      if (png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a) throw new Error('share card is not a PNG');
+      const cardW = png.readUInt32BE(16);
+      const cardH = png.readUInt32BE(20);
+      if (cardW !== 1200 || cardH !== 630) throw new Error(`share card has unexpected size ${cardW}x${cardH}`);
+      const stats = await ana.evaluate(() => JSON.parse(localStorage.getItem('dubparty.stats') || '{}'));
+      if (stats.games !== 1 || stats.bestVoiceWins !== 1 || stats.winStreak !== 1) {
+        throw new Error(`unexpected local stats: ${JSON.stringify(stats)}`);
+      }
+      const home = await ana.context().newPage();
+      await home.goto(srv.base, { waitUntil: 'domcontentloaded' });
+      await home.waitForSelector('.home-stats');
+      await home.locator('.home-stats').scrollIntoViewIfNeeded();
+      await shot(home, 'home-stats');
+      const labels = await home.locator('.stat-label').allTextContents();
+      for (const wanted of ['Games played', 'Best Voice wins', 'Best Dub Score', 'Win streak']) {
+        if (!labels.includes(wanted)) throw new Error(`home stats are missing "${wanted}"`);
+      }
+      const values = (await home.locator('.stat-value').allTextContents()).map((v) => v.trim());
+      if (values[0] !== '1' || values[1] !== '1' || values[3] !== '🔥 1') {
+        throw new Error(`home stats did not show the finished game: ${values.join(', ')}`);
+      }
+      await home.close();
+      done(`share card ${cardW}x${cardH} PNG, local stats saved and shown on home`);
+    }
 
     step('Next round returns to the lobby');
     await ana.getByRole('button', { name: /Next round/i }).click();
