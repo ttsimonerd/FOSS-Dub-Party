@@ -46,6 +46,9 @@ jobs:
       - name: Show Chrome version
         run: google-chrome --version
 
+      - name: Install ffmpeg for talk-part detection
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Type-check and build the web client
         run: npm run build
 
