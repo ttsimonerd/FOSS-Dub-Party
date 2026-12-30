@@ -131,6 +131,12 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
   await a.ok('player:done');
   st = await a.waitFor((s) => s.players.find((p) => p.id === A)?.done === true, 'A done');
   assert.equal(st.phase, 'recording');
+
+  // Finished players cannot change their takes any more.
+  const lockedStar = await a.call('take:star', { takeId: mineA[1].takeId });
+  assert.match(lockedStar.error, /locked/i);
+  const lockedDelete = await a.call('take:delete', { takeId: mineA[1].takeId });
+  assert.match(lockedDelete.error, /locked/i);
   await b.ok('player:done');
 
   // --- premiere: single cut
@@ -182,9 +188,13 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
   assert.equal(r.topScore, 80);
   assert.deepEqual([...r.cueMasters].sort(), [A, B].sort());
 
-  // Voting is closed now
+  // Voting is closed now, and takes are locked out of the recording phase.
   const lateVote = await a.call('vote:best', { playerId: B });
   assert.match(lateVote.error, /closed/i);
+  const lateStar = await a.call('take:star', { takeId: mineA[1].takeId });
+  assert.match(lateStar.error, /not active/i);
+  const lateDelete = await a.call('take:delete', { takeId: mineA[1].takeId });
+  assert.match(lateDelete.error, /not active/i);
 
   // --- next round
   await a.ok('room:nextRound');
@@ -287,6 +297,45 @@ test('In Turns mode: uploads and finishing are gated to the active player', asyn
   assert.deepEqual(st.results.bestVoice, []);
   assert.equal(st.results.solo, false);
   assert.equal(st.results.dubScores.length, 2);
+});
+
+test('In Turns mode: the active player who leaves passes the turn at once', async (t) => {
+  const srv = await startServer();
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern', isPublic: false });
+  const A = created.playerId;
+  const joined = await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  const B = joined.playerId;
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+  await a.ok('room:updateSettings', { inTurns: true });
+  await a.waitFor((s) => s.settings.inTurns === true, 'in turns set');
+  await a.ok('room:startRecording');
+  let st = await a.waitFor((s) => s.phase === 'recording', 'recording');
+
+  const firstPid = st.turnPlayerId;
+  const secondPid = firstPid === A ? B : A;
+  const firstPeer = firstPid === A ? a : b;
+  const secondPeer = firstPid === A ? b : a;
+
+  await firstPeer.ok('room:leave');
+  st = await secondPeer.waitFor(
+    (s) => s.turnPlayerId === secondPid && s.players.find((p) => p.id === firstPid)?.connected === false,
+    'turn moves to the other player at once',
+  );
+  assert.equal(st.phase, 'recording');
+
+  await uploadOwnTakes(secondPeer, st, secondPid, { indices: [0] });
+  await secondPeer.ok('player:done');
+  st = await secondPeer.waitFor((s) => s.phase === 'premiere', 'premiere starts when no turns remain');
+  assert.equal('passes' in st.premiere, false);
 });
 
 test('solo run: one player voices every line and lands on results', async (t) => {

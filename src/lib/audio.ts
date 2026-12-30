@@ -355,6 +355,10 @@ export function decodeTake(takeId: string): Promise<AudioBuffer> {
       return buffer;
     })();
     decodeCache.set(takeId, pending);
+    // Do not cache failures: a later retry may succeed after a short network or decode error.
+    void pending.catch(() => {
+      if (decodeCache.get(takeId) === pending) decodeCache.delete(takeId);
+    });
   }
   return pending;
 }

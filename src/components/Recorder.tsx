@@ -8,7 +8,7 @@ import { analyzeLine, loadClipAudio, type LineGuideData } from '../lib/guide';
 import { ScorePill, Spinner } from './Bits';
 import { Stage } from './Stage';
 import { LineGuide, type GuidePhase } from './LineGuide';
-import { cls, linesForPlayer, plural, scoreLabel } from '../lib/util';
+import { chosenTakeForLine, cls, linesForPlayer, plural, scoreLabel } from '../lib/util';
 
 type Props = {
   room: RoomState;
@@ -51,6 +51,8 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
   const previewingRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const takesRef = useRef(room.takes);
+  takesRef.current = room.takes;
   const recPhaseRef = useRef<RecPhase>('idle');
   recPhaseRef.current = recPhase;
   const activeLineRef = useRef<number | null>(null);
@@ -328,14 +330,15 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
           setRecPhase('idle');
           return;
         }
-        const firstTake = takesForCurrent.length === 0;
+        const latestTakes = takesRef.current;
+        const firstTake = !latestTakes.some((t) => t.playerId === me && t.lineIndex === cur.lineIndex);
         toast(`Take saved! Timing score ${res.score} — ${scoreLabel(res.score)}.`, 'ok');
         recPhaseRef.current = 'idle';
         setRecPhase('idle');
         setActiveLine((curActive) => {
           if (!firstTake) return curActive;
           const has = (idx: number) =>
-            room.takes.some((t) => t.lineIndex === idx) || idx === cur.lineIndex;
+            latestTakes.some((t) => t.lineIndex === idx) || idx === cur.lineIndex;
           const remaining = myLines.find((l) => !has(l.lineIndex));
           return remaining ? remaining.lineIndex : curActive;
         });
@@ -472,6 +475,8 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
   const atLimit = takesForCurrent.length >= maxTakes;
   const busy = recPhase !== 'idle';
   const nextMissing = myLines.find((l) => !room.takes.some((t) => t.lineIndex === l.lineIndex));
+  const globalPick = chosenTakeForLine(room.takes, current.lineIndex);
+  const otherPick = globalPick && globalPick.playerId !== me ? globalPick : null;
 
   return (
     <div className="recorder">
@@ -597,6 +602,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
                 aria-selected={current.lineIndex === l.lineIndex}
                 className={cls('line-tab', current.lineIndex === l.lineIndex && 'is-active', has && 'has-take')}
                 disabled={busy}
+                title={l.line.text.trim() || 'No text — say your own take'}
                 onClick={() => selectLine(l.lineIndex)}
               >
                 <span className="line-tab-num">{has ? '✓' : l.lineIndex + 1}</span>
@@ -613,6 +619,11 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
               <div className="small muted">
                 Match the loudness bars and the pitch line of the original. Your voice draws in cyan on top.
               </div>
+              {otherPick && (
+                <div className="small muted">
+                  Another player holds the premiere spot for this line right now. Record a take and star it to take the spot.
+                </div>
+              )}
             </div>
           </div>
         </div>

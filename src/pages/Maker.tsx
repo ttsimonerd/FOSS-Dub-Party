@@ -301,8 +301,10 @@ export function Maker({ navigate, profile }: Props) {
   };
 
   const changeVideo = () => {
-    if (video && !video.file) {
-      // Switching from a folder clip to a fresh upload: clear the current draft script.
+    if (video) {
+      // Always clear the old title, lines and upload state so a new video never inherits them.
+      const dirty = title.trim() !== '' || lines.some((l) => l.text.trim() !== '');
+      if (dirty && !window.confirm('Change the video? Your current title and lines will be cleared.')) return;
       resetAll();
     }
     fileRef.current?.click();

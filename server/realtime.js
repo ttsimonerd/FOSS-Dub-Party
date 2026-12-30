@@ -954,6 +954,8 @@ export function registerRealtime({ io, clipStore, takes }) {
     socket.on('take:star', (payload = {}, cb) => {
       const { room, player } = getCtx(socket);
       if (!room) return fail(cb, 'You are not in a party.');
+      if (room.phase !== 'recording') return fail(cb, 'Recording is not active.');
+      if (player.done) return fail(cb, 'Your takes are locked in.');
       const target = room.takes.get(payload.takeId);
       if (!target || target.playerId !== player.id) return fail(cb, 'Take not found.');
       for (const t of room.takes.values()) {
@@ -966,6 +968,8 @@ export function registerRealtime({ io, clipStore, takes }) {
     socket.on('take:delete', (payload = {}, cb) => {
       const { room, player } = getCtx(socket);
       if (!room) return fail(cb, 'You are not in a party.');
+      if (room.phase !== 'recording') return fail(cb, 'Recording is not active.');
+      if (player.done) return fail(cb, 'Your takes are locked in.');
       const target = room.takes.get(payload.takeId);
       if (!target || target.playerId !== player.id) return fail(cb, 'Take not found.');
       room.takes.delete(target.id);
@@ -1186,9 +1190,7 @@ export function registerRealtime({ io, clipStore, takes }) {
           room,
           () => {
             if (room.phase !== 'recording' || room.turnPlayerId !== player.id || player.connected) return;
-            player.done = true;
-            if (advanceTurn(room)) beginPremiere(room);
-            else broadcast(room);
+            yieldTurnOnLeave(room, player);
           },
           10_000,
         );
@@ -1220,6 +1222,15 @@ export function registerRealtime({ io, clipStore, takes }) {
     if (!room.players.size) destroyRoom(room, 'empty');
   }
 
+  /** In Turns mode: a player who gives up their turn passes it on at once (or starts the premiere). */
+  function yieldTurnOnLeave(room, player) {
+    if (room.phase !== 'recording' || !room.settings.inTurns || room.turnPlayerId !== player.id) return false;
+    player.done = true;
+    if (advanceTurn(room)) beginPremiere(room);
+    else broadcast(room);
+    return true;
+  }
+
   function leaveRoom(socket, explicit) {
     const meta = socketMeta.get(socket.id);
     if (!meta) return;
@@ -1241,6 +1252,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       player.disconnectedAt = Date.now();
       if (room.hostId === player.id) scheduleHostMigration(room, player);
       scheduleEmptyRoomCleanup(room);
+      if (explicit && yieldTurnOnLeave(room, player)) return;
     }
     if (rooms.has(room.code)) broadcast(room);
   }
