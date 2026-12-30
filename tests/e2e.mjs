@@ -121,25 +121,31 @@ async function main() {
     await ben.locator('.gate-card .btn-yellow').click();
     await ben.waitForSelector('.lobby');
     await ana.waitForFunction(() => document.querySelectorAll('.player-row').length === 2, null, { timeout: 8000 });
-    await ben.waitForFunction(() => document.querySelectorAll('.cast-chip').length >= 2, null, { timeout: 8000 });
+    await ana.waitForFunction(() => !document.querySelector('.cast-grid, .cast-card, .cast-chip'), null, { timeout: 8000 });
     await ana.waitForTimeout(300);
     await shot(ana, 'lobby-host');
     await shot(ben, 'lobby-guest');
-    await ana.locator('.cast-grid').scrollIntoViewIfNeeded();
-    await ana.waitForTimeout(200);
-    await shot(ana, 'lobby-cast');
-    await ana.evaluate(() => window.scrollTo(0, 0));
-    done('both in the lobby, auto-cast filled');
+    done('both in the lobby, all lines open');
 
-    step('Host starts recording; both actors record blind with the fake mic');
+    step('Host starts recording; both players record blind with the fake mic');
     await ana.locator('.start-bar .btn-big').click();
     await ana.waitForSelector('.recorder');
     await ben.waitForSelector('.recorder');
     await ana.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await ben.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await shot(ana, 'recorder-idle');
-    await Promise.all([recordAllLines(ana), recordAllLines(ben)]);
+    await recordAllLines(ana);
+    await ben.waitForFunction(() => {
+      const btn = document.querySelector('.finish-bar .btn-big.btn-pink');
+      return btn && !btn.disabled;
+    }, null, { timeout: 15000 });
+    // Ben records one extra take on line 1; any player can record any line.
+    await ben.locator('.line-tab').nth(1).click();
+    await ben.locator('.record-actions .btn-yellow').click();
+    await ben.waitForFunction(() => document.querySelectorAll('.takes-card .take-row').length > 0, null, { timeout: 25000 });
     done('all lines recorded');
+    await shot(ben, 'recorder-take');
+    await ben.waitForTimeout(150);
     await shot(ana, 'recorder-done');
     await Promise.all([ana.locator('.finish-bar .btn-big.btn-pink').click(), ben.locator('.finish-bar .btn-big.btn-pink').click()]);
 
@@ -223,7 +229,7 @@ async function main() {
     await maker.waitForSelector('.maker-video-wrap video', { timeout: 10000 });
     await maker.fill('#clip-title', 'E2E Test Scene');
     await maker.getByRole('button', { name: /Add line at/i }).click();
-    const textInputs = maker.locator('.draft-line input[placeholder="What does this character say?"]');
+    const textInputs = maker.locator('.draft-line input[placeholder^="What does this line say?"]');
     const count = await textInputs.count();
     for (let i = 0; i < count; i++) await textInputs.nth(i).fill(`Line ${i + 1} written by the browser test.`);
     await shot(maker, 'maker-filled');

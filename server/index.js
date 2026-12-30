@@ -137,7 +137,7 @@ app.get('/api/uploads/:filename/segments', (req, res) => {
   void sendSegments(res, file);
 });
 
-// Save the script (characters + lines + timing) for a video in the clips folder.
+// Save the script (lines + timing) for a video in the clips folder.
 app.put('/api/library/:filename', express.json({ limit: '256kb' }), (req, res) => {
   const result = clipStore.saveFolderScript(String(req.params.filename || ''), req.body);
   if (result.error) return res.status(400).json({ error: result.error });

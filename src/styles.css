@@ -2179,142 +2179,6 @@ input[type='checkbox'] {
   text-transform: uppercase;
 }
 
-.cast-help {
-  margin-bottom: 0.75rem;
-}
-
-.cast-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14.5rem), 1fr));
-  gap: 0.75rem;
-}
-
-.cast-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.85rem;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background: var(--wash-1);
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
-  min-width: 0;
-}
-
-.cast-card.is-droppable {
-  border-color: color-mix(in srgb, var(--gold) 40%, transparent);
-  cursor: pointer;
-}
-
-.cast-pick {
-  align-self: flex-start;
-}
-
-.cast-card.is-dragover {
-  background: color-mix(in srgb, var(--gold) 8%, transparent);
-  border-color: var(--gold);
-}
-
-.cast-card.is-versus {
-  background: color-mix(in srgb, var(--signal) 6%, transparent);
-}
-
-.cast-head {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  min-width: 0;
-}
-
-.cast-name-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  line-height: 1.2;
-}
-
-.cast-name {
-  font-family: var(--font-display);
-  font-size: 1.3rem;
-  letter-spacing: 0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.versus-tag {
-  display: inline-grid;
-  place-items: center;
-  padding: 0.15rem 0.45rem;
-  border-radius: 6px;
-  background: var(--signal);
-  color: var(--signal-ink);
-  font-family: var(--font-display);
-  font-size: 0.9rem;
-  letter-spacing: 0.04em;
-  flex: none;
-}
-
-.cast-slots {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  min-height: 2.5rem;
-}
-
-.cast-empty {
-  display: grid;
-  place-items: center;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.6rem;
-  border-radius: 9px;
-  border: 1px dashed var(--line-2);
-  color: var(--muted);
-  font-size: 0.78125rem;
-}
-
-.cast-chip {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.45rem 0.2rem 0.2rem;
-  border-radius: 999px;
-  background: var(--field);
-  border: 1px solid var(--line);
-  cursor: grab;
-  min-width: 0;
-  user-select: none;
-}
-
-.cast-chip:active {
-  cursor: grabbing;
-}
-
-.cast-chip-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-
-.cast-side {
-  display: inline-grid;
-  place-items: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: 50%;
-  background: var(--wash-3);
-  font-size: 0.65625rem;
-  font-weight: 700;
-  flex: none;
-}
-
 .chip-x {
   display: inline-grid;
   place-items: center;
@@ -3217,14 +3081,14 @@ input[type='checkbox'] {
   margin: 0.5rem 0 0.75rem;
 }
 
-.speaker-char {
+.speaker-name {
   font-family: var(--font-display);
   font-size: 1.5rem;
   letter-spacing: 0.01em;
   line-height: 1.1;
 }
 
-.speaker-actor {
+.speaker-meta {
   font-size: 0.8125rem;
   color: var(--muted);
 }
@@ -3241,55 +3105,6 @@ input[type='checkbox'] {
   flex-wrap: wrap;
   gap: 0.65rem;
   margin-top: 0.5rem;
-}
-
-.cast-strip-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  margin-top: 0.5rem;
-}
-
-.cast-strip-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.5rem;
-  border-radius: 10px;
-  background: var(--wash-1);
-  font-size: 0.8125rem;
-  min-width: 0;
-}
-
-.cast-strip-row.is-speaking {
-  background: color-mix(in srgb, var(--gold) 8%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 35%, transparent);
-}
-
-.cast-strip-char {
-  font-weight: 600;
-  flex: none;
-  max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cast-strip-arrow {
-  color: var(--muted);
-  flex: none;
-}
-
-.cast-strip-player {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-left: auto;
-  min-width: 0;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .side-tag {
@@ -3375,42 +3190,6 @@ input[type='checkbox'] {
   box-shadow: 0 0 0 2px var(--mint);
 }
 
-.vs-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.vs-duel {
-  padding: 0.75rem;
-  border-radius: 16px;
-  border: 1px solid var(--line-2);
-  background: var(--wash-1);
-}
-
-.vs-duel-head {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  min-width: 0;
-}
-
-.vs-duel-head > div {
-  min-width: 0;
-}
-
-.vs-duel-head .versus-tag {
-  margin-left: auto;
-}
-
-.vs-choices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
-  margin-top: 0.65rem;
-}
-
-.vs-choice,
 .vote-card {
   position: relative;
   padding: 0.65rem;
@@ -3427,76 +3206,29 @@ input[type='checkbox'] {
     background 0.15s ease;
 }
 
-.vs-choice {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  text-align: left;
-}
-
-.vs-choice:hover:not(:disabled),
 .vote-card:hover:not(:disabled) {
   border-color: var(--line-2);
   background: var(--wash-2);
   transform: translateY(-2px);
 }
 
-.vs-choice.is-picked,
 .vote-card.is-picked {
   border-color: color-mix(in srgb, var(--gold) 70%, transparent);
   background: color-mix(in srgb, var(--gold) 7%, transparent);
 }
 
-.vs-choice:disabled,
 .vote-card:disabled {
   cursor: not-allowed;
   opacity: 0.7;
 }
 
-.vs-choice:disabled:hover,
 .vote-card:disabled:hover {
   transform: none;
   border-color: var(--line);
   background: var(--wash-1);
 }
 
-.vs-choice.is-picked:disabled {
-  border-color: color-mix(in srgb, var(--gold) 70%, transparent);
-}
-
-.vs-side {
-  display: inline-grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 8px;
-  font-family: var(--font-display);
-  font-size: 1.05rem;
-  line-height: 1;
-  flex: none;
-}
-
-.vs-side.side-a {
-  background: var(--signal);
-  color: var(--signal-ink);
-}
-
-.vs-side.side-b {
-  background: var(--sky);
-  color: var(--sky-ink);
-}
-
-.vs-name {
-  font-weight: 700;
-  font-size: 0.9375rem;
-}
-
-.vs-choice > .small {
-  margin-left: auto;
-}
-
-.vs-pick-tag {
+.vote-pick-tag {
   width: 100%;
   padding: 0.3rem 0.5rem;
   border-radius: 8px;
@@ -3507,7 +3239,7 @@ input[type='checkbox'] {
   text-align: center;
 }
 
-.vs-pick-tag.is-picked {
+.vote-pick-tag.is-picked {
   background: var(--gold);
   color: var(--gold-ink);
 }
@@ -3538,7 +3270,7 @@ input[type='checkbox'] {
   overflow-wrap: anywhere;
 }
 
-.vote-roles {
+.vote-takes {
   min-height: 1rem;
 }
 
@@ -3632,54 +3364,6 @@ input[type='checkbox'] {
   text-align: right;
   flex: none;
   font-weight: 600;
-}
-
-.vs-results {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-  gap: 0.75rem;
-}
-
-.vs-result {
-  padding: 0.75rem;
-  border-radius: 16px;
-  border: 1px solid var(--line-2);
-  background: var(--wash-1);
-}
-
-.vs-result-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-}
-
-.vs-result-sides {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
-.vs-result-side {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.65rem 0.5rem;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: var(--wash-1);
-  text-align: center;
-  min-width: 0;
-}
-
-.vs-result-side.is-winner {
-  border-color: color-mix(in srgb, var(--gold) 60%, transparent);
-  background: color-mix(in srgb, var(--gold) 7%, transparent);
-}
-
-.vs-result-side.is-tie {
-  border-color: color-mix(in srgb, var(--sky) 50%, transparent);
 }
 
 .score-list {
@@ -4353,10 +4037,6 @@ input[type='checkbox'] {
   .card-head {
     flex-direction: column;
     align-items: flex-start;
-  }
-
-  .vs-choices {
-    grid-template-columns: 1fr;
   }
 
   .tally-row .avatar {

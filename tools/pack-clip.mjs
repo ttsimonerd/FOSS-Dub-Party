@@ -5,7 +5,7 @@
 //   npm run pack -- --wizard                      (wizard, any terminal)
 //   npm run pack -- video.mp4 [--cut] [--clips clips] ...
 //
-// It extracts the audio, transcribes it with speaker separation (Deepgram or WhisperX),
+// It extracts the audio, transcribes it with speech-to-text (Deepgram or WhisperX),
 // optionally asks an LLM to pick the best moment and write the clip metadata,
 // then cuts a clean H.264/AAC MP4 and writes the script JSON next to it in a ZIP.
 import fs from 'node:fs';
@@ -16,15 +16,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEFAULT_TARGET,
   LIMITS,
-  PALETTE,
   chooseCutFallback,
   clamp,
   createZip,
   cutFromIndices,
   limitLines,
-  limitSpeakers,
   linesFromWords,
-  renumberSpeakers,
   round2,
   round3,
   slugify,
@@ -84,17 +81,14 @@ Options:
   --stt <backend>       Speech-to-text backend: deepgram or whisperx
   --model <model>       Deepgram model (default: nova-3)
   --whisper-model <m>   Local WhisperX model (default: medium; large-v3 needs ~8 GB VRAM)
-  --diarize             Force local speaker separation (needs HF_TOKEN)
-  --no-diarize          Skip local speaker separation (all lines -> one character)
-  --no-llm              Skip the LLM step (no AI title/names/best cut)
-  --check               Check ffmpeg, Deepgram, WhisperX, HF token and the LLM endpoint
+  --no-llm              Skip the LLM step (no AI title/subtitles/best cut)
+  --check               Check ffmpeg, Deepgram, WhisperX and the LLM endpoint
   -h, --help            Show this help
 
 Environment (or .env in the repo root):
   Cloud:   DEEPGRAM_API_KEY, PACK_LLM_KEY (or OPENAI_API_KEY), PACK_LLM_URL, PACK_LLM_MODEL
   Local:   WHISPERX_PATH (default: whisperx), WHISPERX_MODEL (default: medium),
-           WHISPERX_DEVICE (cuda/cpu), WHISPERX_COMPUTE_TYPE (e.g. float16),
-           HF_TOKEN (needed for speaker separation with pyannote)
+           WHISPERX_DEVICE (cuda/cpu), WHISPERX_COMPUTE_TYPE (e.g. float16)
   Other:   PACK_STT (deepgram|whisperx), DEEPGRAM_BASE_URL, DEEPGRAM_MODEL,
            FFMPEG_PATH, FFPROBE_PATH
   With --local and no PACK_LLM_URL, the LLM defaults to Ollama at
@@ -116,8 +110,6 @@ export function parseArgs(argv) {
     local: false,
     stt: undefined,
     whisperModel: undefined,
-    diarize: false,
-    noDiarize: false,
     check: false,
     wizard: false,
     lang: 'en',
@@ -148,8 +140,6 @@ export function parseArgs(argv) {
     else if (arg === '--cut') opts.cut = true;
     else if (arg === '--no-llm') opts.noLlm = true;
     else if (arg === '--local') opts.local = true;
-    else if (arg === '--diarize') opts.diarize = true;
-    else if (arg === '--no-diarize') opts.noDiarize = true;
     else if (arg === '--check') opts.check = true;
     else if (arg === '--wizard' || arg === '-w') opts.wizard = true;
     else if (arg === '--out') opts.out = val();
@@ -178,7 +168,6 @@ export function parseArgs(argv) {
   if (opts.stt && !['deepgram', 'whisperx'].includes(opts.stt)) {
     throw new Error('--stt must be deepgram or whisperx.');
   }
-  if (opts.diarize && opts.noDiarize) throw new Error('Use either --diarize or --no-diarize, not both.');
   return opts;
 }
 
@@ -202,16 +191,11 @@ export function resolveConfig(opts = {}, env = process.env) {
     model: opts.model || env.DEEPGRAM_MODEL || 'nova-3',
   };
 
-  const hfToken = env.HF_TOKEN || env.HUGGINGFACE_TOKEN || env.HUGGING_FACE_HUB_TOKEN || '';
-  const wantSpeakers = !opts.noDiarize;
   const whisperx = {
     path: env.WHISPERX_PATH || 'whisperx',
     model: opts.whisperModel || env.WHISPERX_MODEL || 'medium',
     device: env.WHISPERX_DEVICE || '',
     computeType: env.WHISPERX_COMPUTE_TYPE || '',
-    hfToken,
-    wantSpeakers,
-    diarize: wantSpeakers && (Boolean(hfToken) || Boolean(opts.diarize)),
   };
 
   const isLocalUrl = (u) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/i.test(u || '');
@@ -356,49 +340,19 @@ function whisperxMissingError() {
   );
 }
 
-/** Transcribe locally with WhisperX (word timestamps + optional pyannote speaker separation). */
-function runWhisperx(audio, tmpDir, cfg, log) {
+/** Transcribe locally with WhisperX (word timestamps). */
+function runWhisperx(audio, tmpDir, cfg) {
   const wx = cfg.whisperx;
   const outDir = path.join(tmpDir, 'whisperx');
   fs.mkdirSync(outDir, { recursive: true });
-  const env = { ...process.env };
-  if (wx.hfToken) env.HF_TOKEN = wx.hfToken;
+  const args = [audio.file, '--model', wx.model, '--output_format', 'json', '--output_dir', outDir];
+  if (cfg.lang) args.push('--language', cfg.lang);
+  if (wx.device) args.push('--device', wx.device);
+  if (wx.computeType) args.push('--compute_type', wx.computeType);
 
-  if (!wx.wantSpeakers) log('   Speaker separation is off — all lines go to one character.');
-  else if (!wx.diarize) {
-    log('   No HF_TOKEN (or --diarize): speakers are not separated — all lines go to one character.');
-  }
-
-  const baseArgs = [audio.file, '--model', wx.model, '--output_format', 'json', '--output_dir', outDir];
-  if (cfg.lang) baseArgs.push('--language', cfg.lang);
-  if (wx.device) baseArgs.push('--device', wx.device);
-  if (wx.computeType) baseArgs.push('--compute_type', wx.computeType);
-
-  const run = (withDiarize) =>
-    spawnSync(wx.path, withDiarize ? [...baseArgs, '--diarize'] : baseArgs, {
-      encoding: 'utf8',
-      env,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-
-  let res = null;
-  if (wx.diarize) {
-    res = run(true);
-    if (res.error?.code === 'ENOENT') throw whisperxMissingError();
-    if (res.error) throw res.error;
-    if (res.status !== 0) {
-      log(`   Speaker separation failed; retrying without it. WhisperX said: ${tailError(res) || 'unknown error'}`);
-      // Clear any partial output from the failed run before the retry.
-      fs.rmSync(outDir, { recursive: true, force: true });
-      fs.mkdirSync(outDir, { recursive: true });
-      res = null;
-    }
-  }
-  if (!res) {
-    res = run(false);
-    if (res.error?.code === 'ENOENT') throw whisperxMissingError();
-    if (res.error) throw res.error;
-  }
+  const res = spawnSync(wx.path, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (res.error?.code === 'ENOENT') throw whisperxMissingError();
+  if (res.error) throw res.error;
   if (res.status !== 0) {
     throw new Error(`WhisperX failed: ${tailError(res) || 'unknown error'}`);
   }
@@ -470,14 +424,12 @@ function shortError(err) {
   return String(err?.message || err || 'unknown error').replace(/\s+/g, ' ').slice(0, 160);
 }
 
-/** Send the audio to Deepgram and get words with speaker labels. */
+/** Send the audio to Deepgram and get words with timestamps. */
 async function transcribeAudio({ audio, opts, key, base }) {
   const params = new URLSearchParams({
     model: opts.model,
-    diarize: 'true',
     smart_format: 'true',
     punctuate: 'true',
-    utterances: 'true',
   });
   if (opts.lang) params.set('language', opts.lang);
 
@@ -542,7 +494,6 @@ export async function checkSetup(opts = {}) {
 
   const wxRes = spawnSync(cfg.whisperx.path, ['--help'], {
     encoding: 'utf8',
-    env: { ...process.env, ...(cfg.whisperx.hfToken ? { HF_TOKEN: cfg.whisperx.hfToken } : {}) },
     maxBuffer: 16 * 1024 * 1024,
   });
   const wxMissing = wxRes.error?.code === 'ENOENT';
@@ -552,14 +503,6 @@ export async function checkSetup(opts = {}) {
     out.push(`✅ WhisperX: found (${cfg.whisperx.path}) · model ${cfg.whisperx.model}`);
   } else {
     out.push(`⚠️ WhisperX: found but \`--help\` failed (${tailError(wxRes) || 'unknown error'})`);
-  }
-
-  if (!cfg.whisperx.wantSpeakers) {
-    out.push('⚪ Local speakers: off (--no-diarize)');
-  } else if (cfg.whisperx.hfToken) {
-    out.push('✅ Local speakers: HF_TOKEN set (pyannote speaker separation on)');
-  } else {
-    out.push('⚪ Local speakers: no HF_TOKEN — all lines go to one character (optional; see README › Local AI)');
   }
 
   if (!cfg.llm) {
@@ -678,7 +621,7 @@ const CUT_SYSTEM =
 
 function buildCutPrompt(lines, target) {
   const rows = lines
-    .map((l, i) => `[${i}] ${formatTime(l.start)}-${formatTime(l.end)} Speaker ${l.speaker}: ${l.text}`)
+    .map((l, i) => `[${i}] ${formatTime(l.start)}-${formatTime(l.end)} ${l.text}`)
     .join('\n');
   return `Choose the best continuous part of this transcript for a dubbing party clip.
 
@@ -695,13 +638,13 @@ Reply with exactly: {"start_index": <number>, "end_index": <number>}`;
 }
 
 const META_SYSTEM =
-  'You write short, punchy packaging for a party dubbing game: titles, taglines, character names, emojis and clean subtitles. Keep the language of the transcript. Reply with JSON only, no markdown.';
+  'You write short, punchy packaging for a party dubbing game: titles, taglines, emojis and clean subtitles. Keep the language of the transcript. Reply with JSON only, no markdown.';
 
-function buildMetaPrompt({ lines, duration, speakerCount, filename }) {
-  const rows = lines.map((l, i) => `${i}. [Speaker ${l.speaker}] ${l.text}`).join('\n');
-  return `Write package metadata for this dubbing clip. It is ${round2(duration)} seconds long and has ${speakerCount} speaker(s).
+function buildMetaPrompt({ lines, duration, filename }) {
+  const rows = lines.map((l, i) => `${i}. ${l.text}`).join('\n');
+  return `Write package metadata for this dubbing clip. It is ${round2(duration)} seconds long.
 
-Lines (index. [speaker] subtitle):
+Lines (index. subtitle):
 ${rows}
 
 Return exactly this JSON shape:
@@ -709,13 +652,10 @@ Return exactly this JSON shape:
   "title": "short, funny, specific title, max ${LIMITS.maxTitle} characters, no surrounding quotes",
   "tagline": "one short teaser line, max ${LIMITS.maxTagline} characters",
   "emoji": "one emoji that fits the clip",
-  "characters": [{"speaker": 1, "name": "short character name, max ${LIMITS.maxName} characters", "emoji": "one emoji", "color": "#rrggbb"}],
   "lines": [{"i": 0, "text": "clean subtitle text, max 120 characters"}]
 }
 
 Rules:
-- Include one character for every speaker number 1 to ${speakerCount}.
-- Use these colors, one per character: ${PALETTE.join(', ')}.
 - Keep every line index "i" exactly as listed. Do not merge, split, reorder or drop lines.
 - In "lines", fix obvious transcription errors and drop filler words only when the meaning stays the same.
 - Source file name (for context only): ${filename}`;
@@ -740,35 +680,12 @@ function cleanEmoji(value, fallback) {
   return em || fallback;
 }
 
-function speakerNumber(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
-  const m = /\d+/.exec(String(value ?? ''));
-  return m ? Number(m[0]) : NaN;
-}
-
 /** Merge the model's metadata with safe fallbacks and the game's limits. */
-function applyMetadata(meta, { speakerCount, lines, fallbackTitle }) {
+function applyMetadata(meta, { lines, fallbackTitle }) {
   const m = meta && typeof meta === 'object' ? meta : {};
   const title = cleanLabel(m.title, LIMITS.maxTitle) || fallbackTitle;
   const tagline = cleanLabel(m.tagline, LIMITS.maxTagline);
   const emoji = cleanEmoji(m.emoji, '🎬');
-
-  const rawChars = Array.isArray(m.characters) ? m.characters : [];
-  const characters = [];
-  for (let n = 1; n <= speakerCount; n++) {
-    const found = rawChars.find((c) => speakerNumber(c?.speaker) === n);
-    const name =
-      cleanLabel(found?.name, LIMITS.maxName) || (speakerCount > 1 ? `Speaker ${n}` : 'Character 1');
-    const color = /^#[0-9a-f]{6}$/i.test(found?.color || '')
-      ? String(found.color).toLowerCase()
-      : PALETTE[(n - 1) % PALETTE.length];
-    characters.push({
-      id: `c${n}`,
-      name,
-      emoji: cleanEmoji(found?.emoji, speakerCount > 1 ? '🗣️' : '🙂'),
-      color,
-    });
-  }
 
   // Optional cleaned subtitles from the model, keyed by line index.
   const textByIndex = new Map();
@@ -790,7 +707,6 @@ function applyMetadata(meta, { speakerCount, lines, fallbackTitle }) {
     title,
     tagline,
     emoji,
-    characters,
     lines: lines.map((l, i) => ({ ...l, text: textByIndex.get(i) || l.text })),
   };
 }
@@ -808,20 +724,6 @@ function clampScriptLines(lines, duration) {
     out.push({ ...l, start, end });
   }
   return out;
-}
-
-/** Drop characters that no longer have a line, and renumber 1..K again. */
-function compactCharacters(characters, lines) {
-  const used = [];
-  for (const l of lines) if (!used.includes(l.speaker)) used.push(l.speaker);
-  const map = new Map(used.map((s, i) => [s, i + 1]));
-  return {
-    characters: used.map((s) => {
-      const src = characters[s - 1] || { name: `Speaker ${s}`, emoji: '🙂', color: PALETTE[(s - 1) % PALETTE.length] };
-      return { id: `c${map.get(s)}`, name: src.name, emoji: src.emoji, color: src.color };
-    }),
-    lines: lines.map((l) => ({ ...l, speaker: map.get(l.speaker) })),
-  };
 }
 
 function makeSlug(opts, title, inputPath) {
@@ -914,7 +816,7 @@ export async function packClip(opts) {
   }
   if (!llm && !opts.noLlm) {
     console.log(
-      '   No LLM key or URL found (PACK_LLM_KEY / OPENAI_API_KEY / PACK_LLM_URL). Using simple defaults for title, names and cut.',
+      '   No LLM key or URL found (PACK_LLM_KEY / OPENAI_API_KEY / PACK_LLM_URL). Using simple defaults for title, subtitles and cut.',
     );
   }
 
@@ -925,10 +827,10 @@ export async function packClip(opts) {
     const audio = extractAudio(input, tmpDir, ffmpeg, { preferWav: stt === 'whisperx' });
     console.log(`   Extracted ${formatTime(info.duration)} of audio (${formatBytes(audio.size)}).`);
 
-    // 2. Transcription with speaker separation.
+    // 2. Transcription.
     let words;
     if (stt === 'deepgram') {
-      console.log('2/5 Transcribing and separating speakers (Deepgram)…');
+      console.log('2/5 Transcribing (Deepgram)…');
       words = await transcribeAudio({
         audio,
         opts: { model: cfg.deepgram.model, lang: cfg.lang },
@@ -939,14 +841,13 @@ export async function packClip(opts) {
       console.log(
         `2/5 Transcribing locally with WhisperX (${cfg.whisperx.model})… first run downloads the model, this can take a minute.`,
       );
-      words = runWhisperx(audio, tmpDir, cfg, (msg) => console.log(msg));
+      words = runWhisperx(audio, tmpDir, cfg);
     }
     if (!words.length) {
       throw new Error('No speech was found in this video. Check that the voices are audible.');
     }
-    let lines = linesFromWords(words);
+    const lines = linesFromWords(words);
     if (!lines.length) throw new Error('No speech was found in this video.');
-    lines = renumberSpeakers(limitSpeakers(lines, LIMITS.maxCharacters)).lines;
 
     // 3. Pick the part of the video to keep.
     console.log(
@@ -962,21 +863,16 @@ export async function packClip(opts) {
       throw new Error('No speech was found in the selected part. Choose another window with --start/--end.');
     }
     timed = limitLines(timed, LIMITS.maxLines);
-    const numbered = renumberSpeakers(timed);
-    timed = numbered.lines;
-    const speakerCount = numbered.speakerCount;
-    console.log(
-      `   ${timed.length} line(s) · ${speakerCount} speaker(s) · ${words.length} words`,
-    );
+    console.log(`   ${timed.length} line(s) · ${words.length} words`);
 
-    // 4. Title, tagline, character names and cleaned subtitles.
+    // 4. Title, tagline and cleaned subtitles.
     const fallbackTitle = titleFromFilename(input);
     let meta = null;
     if (llm) {
       console.log(
         llm.local
-          ? '4/5 Asking the local AI for a title, tagline, character names and clean subtitles…'
-          : '4/5 Asking AI for a title, tagline, character names and clean subtitles…',
+          ? '4/5 Asking the local AI for a title, tagline and clean subtitles…'
+          : '4/5 Asking AI for a title, tagline and clean subtitles…',
       );
       try {
         meta = await chatJson(
@@ -985,7 +881,6 @@ export async function packClip(opts) {
           buildMetaPrompt({
             lines: timed,
             duration: win.end - win.start,
-            speakerCount,
             filename: path.basename(input),
           }),
         );
@@ -996,7 +891,7 @@ export async function packClip(opts) {
     } else {
       console.log('4/5 Building the script…');
     }
-    const applied = applyMetadata(meta, { speakerCount, lines: timed, fallbackTitle });
+    const applied = applyMetadata(meta, { lines: timed, fallbackTitle });
     const slug = makeSlug(opts, applied.title, input);
 
     // 5. Transcode and package.
@@ -1025,16 +920,13 @@ export async function packClip(opts) {
     const outDuration = outInfo.duration || win.end - win.start;
     const clamped = clampScriptLines(applied.lines, outDuration);
     if (!clamped.length) throw new Error('The cut removed every line. Choose another window with --start/--end.');
-    const compact = compactCharacters(applied.characters, clamped);
 
     const script = {
       title: applied.title,
       emoji: applied.emoji,
       tagline: applied.tagline,
       duration: round2(outDuration),
-      characters: compact.characters,
-      lines: compact.lines.map((l) => ({
-        characterId: `c${l.speaker}`,
+      lines: clamped.map((l) => ({
         text: l.text,
         start: l.start,
         end: l.end,
@@ -1068,7 +960,6 @@ export async function packClip(opts) {
       slug,
       duration: round2(outDuration),
       lineCount: script.lines.length,
-      characterCount: script.characters.length,
       videoSize: fs.statSync(videoPath).size,
       window: { start: win.start, end: win.end, label: win.label },
       stageDir,
@@ -1257,19 +1148,14 @@ export async function runWizard(initialOpts = {}) {
       whisperModel = (await p.ask('Whisper model (tiny, base, small, medium, large-v3)', whisperModel)).trim() || 'medium';
       if (!noLlm) {
         const ollamaModel = process.env.PACK_LLM_MODEL || 'qwen2.5:7b';
-        noLlm = !(await p.askYesNo(`Use Ollama (${ollamaModel}) for the title, names and cut pick?`, true));
+        noLlm = !(await p.askYesNo(`Use Ollama (${ollamaModel}) for the title, subtitles and cut pick?`, true));
       }
-      p.log(
-        process.env.HF_TOKEN || process.env.HUGGINGFACE_TOKEN || process.env.HUGGING_FACE_HUB_TOKEN
-          ? '  Speaker separation: on (HF_TOKEN found).'
-          : '  Speaker separation: off — no HF_TOKEN, so all lines go to one character. See README › Clip Packer › Local AI.',
-      );
     } else if (!noLlm) {
       const hasLlm = Boolean(process.env.PACK_LLM_KEY || process.env.OPENAI_API_KEY || process.env.PACK_LLM_URL);
       if (hasLlm) {
-        noLlm = !(await p.askYesNo('Use the AI chat model for the title, names and cut pick?', true));
+        noLlm = !(await p.askYesNo('Use the AI chat model for the title, subtitles and cut pick?', true));
       } else {
-        p.log('No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY): simple defaults will be used for title, names and cut.');
+        p.log('No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY): simple defaults will be used for title, subtitles and cut.');
       }
     }
 
@@ -1335,11 +1221,6 @@ export async function runWizard(initialOpts = {}) {
     p.log(
       `  Speech:     ${local ? `local WhisperX (${preview.whisperx.model})` : `cloud Deepgram (${preview.deepgram.model})`}`,
     );
-    if (local) {
-      p.log(
-        `  Speakers:   ${preview.whisperx.diarize ? 'on (HF_TOKEN set)' : preview.whisperx.wantSpeakers ? 'off (no HF_TOKEN)' : 'off (--no-diarize)'}`,
-      );
-    }
     p.log(`  Chat model: ${preview.llm ? `${preview.llm.local ? 'Ollama' : 'LLM'} (${preview.llm.model})` : 'off — simple defaults'}`);
     p.log(
       `  Part:       ${cut ? `AI picks about ${length} seconds` : start !== undefined || end !== undefined ? `${start}s to ${end}s` : 'whole clip (auto best part if over 2:30)'}`,
@@ -1384,7 +1265,7 @@ export async function runWizard(initialOpts = {}) {
 function printResult(res) {
   console.log('');
   console.log(
-    `✅ Done! "${res.title}" — ${res.lineCount} line(s), ${res.characterCount} character(s), ${formatTime(res.duration)}, ${formatBytes(res.videoSize)}`,
+    `✅ Done! "${res.title}" — ${res.lineCount} line(s), ${formatTime(res.duration)}, ${formatBytes(res.videoSize)}`,
   );
   console.log(`   Folder:  ${res.stageDir}`);
   console.log(`   Package: ${res.zipPath}`);

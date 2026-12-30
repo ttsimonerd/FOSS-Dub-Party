@@ -4,16 +4,11 @@ import { deflateRawSync } from 'node:zlib';
 export const LIMITS = {
   maxDuration: 150,
   maxLines: 40,
-  maxCharacters: 8,
   maxTitle: 60,
   maxTagline: 90,
-  maxName: 24,
   maxLineText: 180,
   maxBytes: 120 * 1024 * 1024,
 };
-
-/** Same palette the Clip Maker offers. */
-export const PALETTE = ['#ffd23f', '#ff6fb5', '#35d4f0', '#4ade80', '#c084fc', '#fb923c', '#f87171', '#60a5fa'];
 
 export const DEFAULT_TARGET = 90;
 
@@ -58,7 +53,7 @@ export function titleFromFilename(file) {
     .trim();
 }
 
-/** Normalise words from Deepgram (or plain test words) into {text,start,end,speaker}. */
+/** Normalise words from Deepgram (or plain test words) into {text,start,end}. */
 export function normalizeWords(rawWords) {
   const out = [];
   if (!Array.isArray(rawWords)) return out;
@@ -70,12 +65,10 @@ export function normalizeWords(rawWords) {
     const start = Number(w.start);
     const end = Number(w.end);
     if (!text || !Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const sp = Number(w.speaker);
     out.push({
       text,
       start: Math.max(0, start),
       end: Math.max(start, end),
-      speaker: Number.isFinite(sp) ? sp : 0,
       order: i,
     });
   }
@@ -83,7 +76,7 @@ export function normalizeWords(rawWords) {
   return out;
 }
 
-/** Pull speech words (with speakers) out of a Deepgram /listen response. */
+/** Pull speech words out of a Deepgram /listen response. */
 export function wordsFromDeepgram(data) {
   const alt = data?.results?.channels?.[0]?.alternatives?.[0];
   let words = normalizeWords(alt?.words);
@@ -103,53 +96,44 @@ export function wordsFromDeepgram(data) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !text) continue;
     const parts = text.split(/\s+/).filter(Boolean);
     const step = (end - start) / parts.length;
-    const speaker = Number.isFinite(Number(u?.speaker)) ? Number(u.speaker) : 0;
     parts.forEach((p, idx) => {
-      words.push({ text: p, start: start + idx * step, end: start + (idx + 1) * step, speaker, order: words.length });
+      words.push({ text: p, start: start + idx * step, end: start + (idx + 1) * step, order: words.length });
     });
   }
   words.sort((a, b) => a.start - b.start || a.order - b.order);
   return words;
 }
 
-/** Pull words with speaker labels out of WhisperX JSON (local speech-to-text). */
+/** Pull words out of WhisperX JSON (local speech-to-text). */
 export function wordsFromWhisperX(data) {
-  const speakerMap = new Map();
-  const speakerId = (raw) => {
-    const key = raw === undefined || raw === null ? '' : String(raw);
-    if (!speakerMap.has(key)) speakerMap.set(key, speakerMap.size);
-    return speakerMap.get(key);
-  };
   const words = [];
-  const push = (w, fallbackSpeaker) => {
+  const push = (w) => {
     const text = String(w?.word ?? w?.text ?? '')
       .replace(/\s+/g, ' ')
       .trim();
     const start = Number(w?.start);
     const end = Number(w?.end);
     if (!text || !Number.isFinite(start) || !Number.isFinite(end)) return;
-    const label = w?.speaker ?? fallbackSpeaker;
     words.push({
       text,
       start: Math.max(0, start),
       end: Math.max(start, end),
-      speaker: speakerId(label),
       order: words.length,
     });
   };
   const segs = Array.isArray(data?.segments) ? data.segments : [];
   for (const seg of segs) {
     if (Array.isArray(seg?.words) && seg.words.length) {
-      for (const w of seg.words) push(w, seg?.speaker);
+      for (const w of seg.words) push(w);
     } else {
-      push({ word: seg?.text, start: seg?.start, end: seg?.end }, seg?.speaker);
+      push({ word: seg?.text, start: seg?.start, end: seg?.end });
     }
   }
   if (!words.length && Array.isArray(data?.word_segments)) {
-    for (const w of data.word_segments) push(w, w?.speaker);
+    for (const w of data.word_segments) push(w);
   }
   words.sort((a, b) => a.start - b.start || a.order - b.order);
-  return words.map(({ text, start, end, speaker }) => ({ text, start, end, speaker }));
+  return words.map(({ text, start, end }) => ({ text, start, end }));
 }
 
 /** Join word tokens and fix spaces before punctuation ("Hello ," -> "Hello,"). */
@@ -164,8 +148,8 @@ export function joinTokens(words) {
 }
 
 /**
- * Group words into natural lines: a new line starts on a speaker change, a pause,
- * the end of a sentence, or when the line gets too long for a dubbing cue.
+ * Group words into natural lines: a new line starts on a pause, the end of a
+ * sentence, or when the line gets too long for a dubbing cue.
  */
 export function linesFromWords(rawWords, opts = {}) {
   const maxLineDuration = opts.maxLineDuration ?? 8;
@@ -180,14 +164,14 @@ export function linesFromWords(rawWords, opts = {}) {
     if (!cur) return;
     const text = joinTokens(cur.words);
     if (/[\p{L}\p{N}]/u.test(text)) {
-      lines.push({ speaker: cur.speaker, start: cur.start, end: cur.end, text });
+      lines.push({ start: cur.start, end: cur.end, text });
     }
     cur = null;
   };
 
   for (const w of words) {
     if (!cur) {
-      cur = { speaker: w.speaker, start: w.start, end: w.end, words: [w] };
+      cur = { start: w.start, end: w.end, words: [w] };
       continue;
     }
     const gap = w.start - cur.end;
@@ -196,9 +180,9 @@ export function linesFromWords(rawWords, opts = {}) {
     const nextText = joinTokens([...cur.words, w]);
     const tooLong =
       w.end - cur.start > maxLineDuration || cur.words.length >= maxWords || nextText.length > maxChars;
-    if (w.speaker !== cur.speaker || gap > pauseSplit || (sentenceEnd && cur.words.length >= 3 && gap > 0.12) || tooLong) {
+    if (gap > pauseSplit || (sentenceEnd && cur.words.length >= 3 && gap > 0.12) || tooLong) {
       close();
-      cur = { speaker: w.speaker, start: w.start, end: w.end, words: [w] };
+      cur = { start: w.start, end: w.end, words: [w] };
     } else {
       cur.words.push(w);
       cur.end = Math.max(cur.end, w.end);
@@ -234,7 +218,6 @@ export function toTimedLines(lines, cutStart, cutEnd, opts = {}) {
     const text = String(l.text || '').trim().slice(0, LIMITS.maxLineText);
     if (!text) continue;
     out.push({
-      speaker: Number.isFinite(l.speaker) ? l.speaker : 0,
       text,
       start: round2(s),
       end: round2(e),
@@ -261,7 +244,7 @@ function joinText(a, b) {
   return `${a} ${b}`.replace(/\s+/g, ' ').trim();
 }
 
-/** Merge the closest same-speaker neighbours until the line count fits the game limit. */
+/** Merge the closest neighbours until the line count fits the game limit. */
 export function limitLines(rawLines, max = LIMITS.maxLines) {
   let lines = rawLines.map((l) => ({ ...l }));
   while (lines.length > max) {
@@ -270,10 +253,9 @@ export function limitLines(rawLines, max = LIMITS.maxLines) {
     for (let i = 0; i < lines.length - 1; i++) {
       const a = lines[i];
       const b = lines[i + 1];
-      const same = a.speaker === b.speaker;
       const text = joinText(a.text, b.text);
       const tooLong = text.length > LIMITS.maxLineText;
-      const score = (same ? 0 : 1000) + (tooLong ? 500 : 0) + (b.end - a.end);
+      const score = (tooLong ? 500 : 0) + (b.end - a.end);
       if (score < bestScore) {
         bestScore = score;
         best = i;
@@ -282,7 +264,6 @@ export function limitLines(rawLines, max = LIMITS.maxLines) {
     const a = lines[best];
     const b = lines[best + 1];
     const merged = {
-      speaker: a.speaker,
       start: a.start,
       end: Math.max(a.end, b.end),
       text: joinText(a.text, b.text).slice(0, LIMITS.maxLineText).trim(),
@@ -290,56 +271,6 @@ export function limitLines(rawLines, max = LIMITS.maxLines) {
     lines = [...lines.slice(0, best), merged, ...lines.slice(best + 2)];
   }
   return lines;
-}
-
-/**
- * Keep at most `max` speakers (the ones with the most speaking time) and renumber
- * them 1..K in order of first appearance. Lines from dropped speakers are merged
- * into the nearest kept speaker so the dialogue stays local.
- */
-export function limitSpeakers(lines, max = LIMITS.maxCharacters) {
-  const totals = new Map();
-  for (const l of lines) {
-    totals.set(l.speaker, (totals.get(l.speaker) || 0) + Math.max(0.1, l.end - l.start));
-  }
-  let kept = [...totals.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-    .slice(0, max)
-    .map(([s]) => s);
-  const first = new Map();
-  lines.forEach((l, i) => {
-    if (kept.includes(l.speaker) && !first.has(l.speaker)) first.set(l.speaker, i);
-  });
-  kept.sort((a, b) => first.get(a) - first.get(b));
-  const map = new Map(kept.map((s, i) => [s, i + 1]));
-  if (map.size === 0) return lines.map((l) => ({ ...l, speaker: 1 }));
-
-  return lines.map((l, i) => {
-    let s = map.get(l.speaker);
-    if (s === undefined) {
-      for (let d = 1; d < lines.length && s === undefined; d++) {
-        for (const j of [i - d, i + d]) {
-          const near = lines[j];
-          if (near && map.has(near.speaker)) {
-            s = map.get(near.speaker);
-            break;
-          }
-        }
-      }
-      s = s ?? 1;
-    }
-    return { ...l, speaker: s };
-  });
-}
-
-/** Renumber speakers 1..K in order of first appearance (no speaker is dropped). */
-export function renumberSpeakers(lines) {
-  const map = new Map();
-  const out = lines.map((l) => {
-    if (!map.has(l.speaker)) map.set(l.speaker, map.size + 1);
-    return { ...l, speaker: map.get(l.speaker) };
-  });
-  return { lines: out, speakerCount: map.size };
 }
 
 /**

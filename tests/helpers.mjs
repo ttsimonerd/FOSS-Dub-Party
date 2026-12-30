@@ -28,17 +28,12 @@ export const FIXTURE_CLIPS = {
     emoji: '🗡️',
     tagline: 'Probationary goblin, full-time vibes',
     duration: 16,
-    characters: [
-      { id: 'thaldar', name: 'Thaldar', emoji: '🧙', color: '#ffd23f' },
-      { id: 'pip', name: 'Pip', emoji: '🐸', color: '#35d4f0' },
-      { id: 'moss', name: 'Moss', emoji: '🪨', color: '#4ade80' },
-    ],
     lines: [
-      { characterId: 'thaldar', text: 'You turned her against me!', start: 1, end: 3.5 },
-      { characterId: 'pip', text: 'I just showed her the snack drawer.', start: 4, end: 6.5 },
-      { characterId: 'moss', text: 'The dungeon has a snack drawer?', start: 7, end: 9.2 },
-      { characterId: 'thaldar', text: 'Focus, people!', start: 9.8, end: 11.6 },
-      { characterId: 'pip', text: 'Sorry, boss.', start: 12, end: 13.5 },
+      { text: 'You turned her against me!', start: 1, end: 3.5 },
+      { text: 'I just showed her the snack drawer.', start: 4, end: 6.5 },
+      { text: 'The dungeon has a snack drawer?', start: 7, end: 9.2 },
+      { text: 'Focus, people!', start: 9.8, end: 11.6 },
+      { text: 'Sorry, boss.', start: 12, end: 13.5 },
     ],
   },
   'lunar-diner': {
@@ -46,15 +41,11 @@ export const FIXTURE_CLIPS = {
     emoji: '🌙',
     tagline: 'Last order at the edge of the moon',
     duration: 12,
-    characters: [
-      { id: 'wren', name: 'Wren', emoji: '👩‍🚀', color: '#ff6fb5' },
-      { id: 'clem', name: 'Clem', emoji: '🤖', color: '#35d4f0' },
-    ],
     lines: [
-      { characterId: 'wren', text: 'One meteor burger, hold the dust.', start: 0.8, end: 3.2 },
-      { characterId: 'clem', text: 'Beep. That will be three moon rocks.', start: 3.8, end: 6.6 },
-      { characterId: 'wren', text: 'Put it on my tab... again.', start: 7.2, end: 9.4 },
-      { characterId: 'clem', text: 'Tab: declined.', start: 10, end: 11.4 },
+      { text: 'One meteor burger, hold the dust.', start: 0.8, end: 3.2 },
+      { text: 'Beep. That will be three moon rocks.', start: 3.8, end: 6.6 },
+      { text: 'Put it on my tab... again.', start: 7.2, end: 9.4 },
+      { text: 'Tab: declined.', start: 10, end: 11.4 },
     ],
   },
 };
@@ -218,11 +209,11 @@ export class Peer {
   }
 }
 
-/** Upload one fake take for every line assigned to `playerId`. */
-export async function uploadOwnTakes(peer, state, playerId, size = 320) {
+/** Upload one fake take for selected lines (default: every line). */
+export async function uploadOwnTakes(peer, state, playerId, { size = 320, indices = null } = {}) {
   const uploaded = [];
-  for (const [idx, line] of state.clip.lines.entries()) {
-    if (!(state.cast[line.characterId] || []).includes(playerId)) continue;
+  const list = indices || state.clip.lines.map((_, idx) => idx);
+  for (const idx of list) {
     const res = await peer.ok('take:upload', {
       lineIndex: idx,
       mime: 'audio/webm',

@@ -6,7 +6,6 @@ import { EmojiPicker } from '../components/Bits';
 
 type Props = { navigate: (to: string) => void; profile: { name: string } };
 
-type DraftChar = { key: string; name: string; emoji: string; color: string };
 type FolderVideo = {
   filename: string;
   name: string;
@@ -19,14 +18,12 @@ type FolderVideo = {
     emoji: string;
     tagline: string;
     duration: number;
-    characters: Array<{ id: string; name: string; emoji: string; color: string }>;
-    lines: Array<{ characterId: string; text: string; start: number; end: number }>;
+    lines: Array<{ text: string; start: number; end: number }>;
   } | null;
 };
-type DraftLine = { key: string; charKey: string; text: string; start: number; end: number };
+type DraftLine = { key: string; text: string; start: number; end: number };
 type Segment = { start: number; end: number };
 
-const COLORS = ['#ffd23f', '#ff6fb5', '#35d4f0', '#4ade80', '#c084fc', '#fb923c', '#f87171', '#60a5fa'];
 const MAX_DURATION = 150; // 2:30 like a good party clip
 const MAX_FILE_BYTES = 120 * 1024 * 1024;
 
@@ -78,10 +75,6 @@ export function Maker({ navigate, profile }: Props) {
   const [title, setTitle] = useState('');
   const [emoji, setEmoji] = useState('🎬');
   const [tagline, setTagline] = useState('');
-  const [chars, setChars] = useState<DraftChar[]>([
-    { key: nextKey(), name: 'Character 1', emoji: '🙂', color: COLORS[0] },
-    { key: nextKey(), name: 'Character 2', emoji: '😎', color: COLORS[2] },
-  ]);
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -95,8 +88,6 @@ export function Maker({ navigate, profile }: Props) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const linesRef = useRef(lines);
   linesRef.current = lines;
-  const charsRef = useRef(chars);
-  charsRef.current = chars;
   const videoUrlRef = useRef('');
   const uploadRef = useRef<{ ext: string; promise: Promise<string> } | null>(null);
 
@@ -113,15 +104,14 @@ export function Maker({ navigate, profile }: Props) {
     };
   }
 
-  /** Fill the Lines list from detected talk parts. Text stays empty and all lines go to the first character. */
+  /** Fill the Lines list from detected talk parts. Text stays optional. */
   function applyDetected(segments: Segment[], force = false): number {
     if (!segments.length) return 0;
     if (!force && linesRef.current.some((l) => l.text.trim())) return 0;
-    const charKey = charsRef.current[0]?.key || 'c1';
     const mapped: DraftLine[] = segments.slice(0, 40).map((s) => {
       const start = round5(Math.max(0, Math.min(MAX_DURATION - 0.3, s.start)));
       const end = round5(Math.min(MAX_DURATION, Math.max(start + 0.3, s.end)));
-      return { key: nextKey(), charKey, text: '', start, end };
+      return { key: nextKey(), text: '', start, end };
     });
     setLines(mapped);
     setActiveKey(null);
@@ -226,8 +216,7 @@ export function Maker({ navigate, profile }: Props) {
     setDetecting(true);
     if (!title) setTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
     if (!lines.length) {
-      const first = chars[0]?.key || '';
-      setLines([{ key: nextKey(), charKey: first, text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+      setLines([{ key: nextKey(), text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
       setActiveKey(null);
     }
     toast('Video loaded! Uploading it and finding the talk parts…', 'ok');
@@ -241,7 +230,7 @@ export function Maker({ navigate, profile }: Props) {
         const data = await requestSegments(`/api/uploads/${encodeURIComponent(name)}/segments`);
         if (videoUrlRef.current !== url) return;
         const count = applyDetected(data.segments);
-        if (count) toast(`Found ${count} talk parts. Fix the timing, type the words if you like, and pick the speakers.`, 'ok');
+        if (count) toast(`Found ${count} talk parts. Fix the timing and type the words if you like.`, 'ok');
         else if (!data.segments.length) toast(data.reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
       } catch (err) {
         if (videoUrlRef.current !== url) return;
@@ -274,17 +263,9 @@ export function Maker({ navigate, profile }: Props) {
       setTitle(script.title);
       setEmoji(script.emoji || '🎬');
       setTagline(script.tagline || '');
-      const nextChars: DraftChar[] = script.characters.map((c) => ({
-        key: c.id,
-        name: c.name,
-        emoji: c.emoji,
-        color: c.color,
-      }));
-      setChars(nextChars);
       setLines(
         script.lines.map((l) => ({
           key: nextKey(),
-          charKey: nextChars.some((c) => c.key === l.characterId) ? l.characterId : nextChars[0]?.key || '',
           text: l.text,
           start: l.start,
           end: l.end,
@@ -296,11 +277,7 @@ export function Maker({ navigate, profile }: Props) {
       setTitle(file.name.slice(0, 60));
       setEmoji('🎬');
       setTagline('');
-      setChars([
-        { key: 'c1', name: 'Character 1', emoji: '🙂', color: COLORS[0] },
-        { key: 'c2', name: 'Character 2', emoji: '😎', color: COLORS[2] },
-      ]);
-      setLines([{ key: nextKey(), charKey: 'c1', text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+      setLines([{ key: nextKey(), text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
       setActiveKey(null);
       setDetecting(true);
       toast(`Editing “${file.title}”. Finding the talk parts…`, 'info');
@@ -310,7 +287,7 @@ export function Maker({ navigate, profile }: Props) {
           const data = await requestSegments(`/api/library/${encodeURIComponent(file.filename)}/segments`);
           if (videoUrlRef.current !== vid) return;
           const count = applyDetected(data.segments);
-          if (count) toast(`Found ${count} talk parts. Fix the timing, type the words if you like, and pick the speakers.`, 'ok');
+          if (count) toast(`Found ${count} talk parts. Fix the timing and type the words if you like.`, 'ok');
           else if (!data.segments.length) toast(data.reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
         } catch (err) {
           if (videoUrlRef.current !== vid) return;
@@ -356,7 +333,7 @@ export function Maker({ navigate, profile }: Props) {
     }
     const start = round5(Math.min(Math.max(0, videoTime), Math.max(0, video.duration - 0.6)));
     const key = nextKey();
-    setLines((prev) => [...prev, { key, charKey: chars[0]?.key || '', text: '', start, end: Math.min(video.duration, round5(start + 2.5)) }]);
+    setLines((prev) => [...prev, { key, text: '', start, end: Math.min(video.duration, round5(start + 2.5)) }]);
     setActiveKey(key);
   };
 
@@ -396,36 +373,6 @@ export function Maker({ navigate, profile }: Props) {
     setActiveKey((k) => (k === key ? null : k));
   };
 
-  const addChar = () => {
-    if (chars.length >= 8) {
-      toast('A clip can have up to 8 characters.', 'err');
-      return;
-    }
-    setChars((prev) => [
-      ...prev,
-      {
-        key: nextKey(),
-        name: `Character ${prev.length + 1}`,
-        emoji: ['🐸', '👽', '🤖', '🧙', '🐰', '🦊', '👻'][prev.length % 7],
-        color: COLORS[prev.length % COLORS.length],
-      },
-    ]);
-  };
-
-  const updateChar = (key: string, patch: Partial<DraftChar>) => {
-    setChars((prev) => prev.map((c) => (c.key === key ? { ...c, ...patch } : c)));
-  };
-
-  const removeChar = (key: string) => {
-    if (chars.length <= 1) {
-      toast('Keep at least one character.', 'err');
-      return;
-    }
-    const rest = chars.filter((c) => c.key !== key);
-    setChars(rest);
-    setLines((prev) => prev.map((l) => (l.charKey === key ? { ...l, charKey: rest[0].key } : l)));
-  };
-
   /** Ask the server to find talk parts again for the loaded video (replaces the line timing). */
   const detectTalkParts = async () => {
     if (!video || detecting || saving) return;
@@ -462,7 +409,7 @@ export function Maker({ navigate, profile }: Props) {
       if (linesRef.current.length && !window.confirm('Replace the current lines with the talk parts found in the audio? Any text you typed will be lost.')) return;
       if (videoUrlRef.current !== video.url) return;
       const count = applyDetected(segments, true);
-      if (count) toast(`Found ${count} talk parts. Fix the timing, type the words if you like, and pick the speakers.`, 'ok');
+      if (count) toast(`Found ${count} talk parts. Fix the timing and type the words if you like.`, 'ok');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not find the talk parts. Add lines by hand.', 'err');
     } finally {
@@ -473,7 +420,6 @@ export function Maker({ navigate, profile }: Props) {
   const validate = (): string | null => {
     if (!video) return 'Load a video first.';
     if (title.trim().length < 1) return 'Give your clip a title.';
-    if (chars.some((c) => !c.name.trim())) return 'Every character needs a name.';
     if (lines.length < 1) return 'Add at least one line.';
     if (lines.length > 40) return 'Clips can have at most 40 lines. Merge or delete some.';
     for (const [i, l] of lines.entries()) {
@@ -491,11 +437,9 @@ export function Maker({ navigate, profile }: Props) {
     if (!video || saving) return;
     setSaving(true);
     try {
-      const charIdByKey = new Map(chars.map((c, i) => [c.key, `c${i + 1}`]));
       const linesPayload = [...lines]
         .sort((a, b) => a.start - b.start)
         .map((l) => ({
-          characterId: charIdByKey.get(l.charKey) || 'c1',
           text: l.text.trim(),
           start: l.start,
           end: l.end,
@@ -508,7 +452,6 @@ export function Maker({ navigate, profile }: Props) {
           emoji,
           tagline: tagline.trim(),
           duration: video.duration,
-          characters: chars.map((c) => ({ id: c.key, name: c.name.trim(), emoji: c.emoji, color: c.color })),
           lines: linesPayload,
         };
         res = await fetch(`/api/library/${encodeURIComponent(video.filename)}`, {
@@ -537,7 +480,6 @@ export function Maker({ navigate, profile }: Props) {
           tagline: tagline.trim(),
           videoUrl: remoteUrl,
           duration: video.duration,
-          characters: chars.map((c) => ({ name: c.name.trim(), emoji: c.emoji, color: c.color })),
           lines: linesPayload,
         };
         res = await fetch('/api/clips', {
@@ -573,10 +515,6 @@ export function Maker({ navigate, profile }: Props) {
     setLines([]);
     setActiveKey(null);
     setSavedClip(null);
-    setChars([
-      { key: nextKey(), name: 'Character 1', emoji: '🙂', color: COLORS[0] },
-      { key: nextKey(), name: 'Character 2', emoji: '😎', color: COLORS[2] },
-    ]);
   };
 
   const deleteCustom = async (clip: Clip) => {
@@ -592,7 +530,7 @@ export function Maker({ navigate, profile }: Props) {
   };
 
   const previewActive = activeKey ? lines.find((l) => l.key === activeKey) : null;
-  const activeChar = previewActive ? chars.find((c) => c.key === previewActive.charKey) : null;
+  const previewIndex = previewActive ? lines.findIndex((l) => l.key === previewActive.key) : -1;
   const vDur = video ? video.duration : 2;
 
   return (
@@ -725,9 +663,9 @@ export function Maker({ navigate, profile }: Props) {
                     </button>
                   </div>
                   {previewActive && (
-                    <div className="mark-bar" style={{ borderColor: activeChar?.color }}>
+                    <div className="mark-bar">
                       <span className="small">
-                        Marking <strong>{activeChar?.emoji} {activeChar?.name}</strong> at <span className="mono">{videoTime.toFixed(2)}s</span>
+                        Marking <strong>line {previewIndex + 1}</strong> at <span className="mono">{videoTime.toFixed(2)}s</span>
                       </span>
                       <div className="btn-row wrap">
                         <button type="button" className="btn btn-sm btn-cyan" onClick={() => markStart(previewActive.key)}>
@@ -770,26 +708,18 @@ export function Maker({ navigate, profile }: Props) {
                   }}
                 >
                   {lines.map((l) => {
-                    const c = chars.find((x) => x.key === l.charKey);
                     const left = (l.start / video.duration) * 100;
                     const width = Math.max(0.8, ((l.end - l.start) / video.duration) * 100);
                     return (
                       <span
                         key={l.key}
                         className={cls('timeline-line', l.key === activeKey && 'is-active')}
-                        style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%`, background: c?.color || '#ffd23f' }}
-                        title={`${c?.name || ''}: ${l.start.toFixed(1)}s–${l.end.toFixed(1)}s`}
+                        style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%` }}
+                        title={`${l.start.toFixed(1)}s–${l.end.toFixed(1)}s`}
                       />
                     );
                   })}
                   <span className="timeline-playhead" style={{ left: `${(videoTime / video.duration) * 100}%` }} />
-                </div>
-                <div className="timeline-legend">
-                  {chars.map((c) => (
-                    <span key={c.key} className="legend-item">
-                      <i style={{ background: c.color }} /> {c.emoji} {c.name}
-                    </span>
-                  ))}
                 </div>
               </section>
             )}
@@ -820,7 +750,7 @@ export function Maker({ navigate, profile }: Props) {
                       <span className="small muted">
                         <code>{f.filename}</code>
                         {f.hasScript && f.script
-                          ? ` · ${f.script.characters.length} ${plural(f.script.characters.length, 'role')} · ${f.script.lines.length} ${plural(f.script.lines.length, 'line')} · ${formatTime(f.script.duration)}`
+                          ? ` · ${f.script.lines.length} ${plural(f.script.lines.length, 'line')} · ${formatTime(f.script.duration)}`
                           : ' · needs a script'}
                         {f.backing ? ' · backing track' : ''}
                       </span>
@@ -853,7 +783,7 @@ export function Maker({ navigate, profile }: Props) {
                       <div className="custom-info">
                         <strong>{c.title}</strong>
                         <span className="small muted">
-                          {c.characters.length} {plural(c.characters.length, 'role')} · {c.lines.length} {plural(c.lines.length, 'line')} · {formatTime(c.duration)}
+                          {c.lines.length} {plural(c.lines.length, 'line')} · {formatTime(c.duration)}
                           {owned ? ' · yours' : ''}
                         </span>
                       </div>
@@ -901,58 +831,6 @@ export function Maker({ navigate, profile }: Props) {
               <div className="card-head">
                 <div>
                   <span className="eyebrow">Step 3</span>
-                  <h3>Characters <span className="count-badge">{chars.length}</span></h3>
-                </div>
-                <button type="button" className="btn btn-sm" onClick={addChar} disabled={chars.length >= 8}>
-                  ＋ Add character
-                </button>
-              </div>
-              <div className="char-list">
-                {chars.map((c, i) => (
-                  <div key={c.key} className="char-row" style={{ borderColor: c.color }}>
-                    <div className="char-row-main">
-                      <input
-                        className="emoji-input"
-                        value={c.emoji}
-                        maxLength={4}
-                        aria-label={`Character ${i + 1} emoji`}
-                        onChange={(e) => updateChar(c.key, { emoji: e.target.value })}
-                      />
-                      <input
-                        value={c.name}
-                        maxLength={24}
-                        aria-label={`Character ${i + 1} name`}
-                        placeholder={`Character ${i + 1}`}
-                        onChange={(e) => updateChar(c.key, { name: e.target.value })}
-                      />
-                      <button type="button" className="chip-x" onClick={() => removeChar(c.key)} aria-label={`Remove character ${i + 1}`}>
-                        ✕
-                      </button>
-                    </div>
-                    <div className="char-row-extra">
-                      <div className="color-picks" role="group" aria-label={`Character ${i + 1} color`}>
-                        {COLORS.map((col) => (
-                          <button
-                            key={col}
-                            type="button"
-                            className={cls('color-dot', c.color === col && 'is-active')}
-                            style={{ background: col }}
-                            onClick={() => updateChar(c.key, { color: col })}
-                            aria-label={`Color ${col}`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="small muted">Colors label characters on the timeline and during the party.</p>
-            </section>
-
-            <section className="card">
-              <div className="card-head">
-                <div>
-                  <span className="eyebrow">Step 4</span>
                   <h3>Lines <span className="count-badge">{lines.length}</span></h3>
                 </div>
                 <div className="btn-row wrap">
@@ -967,32 +845,19 @@ export function Maker({ navigate, profile }: Props) {
               {!video && <p className="small muted">Load a video first, then add lines and mark when each one starts and ends.</p>}
               {video && lines.length === 0 && <p className="small muted">No lines yet. Add one at the playhead!</p>}
               {video && lines.length > 0 && !lines.some((l) => l.text.trim()) && (
-                <p className="small muted">Talk parts found from the audio. Text is optional — actors hear the original line before they record.</p>
+                <p className="small muted">Talk parts found from the audio. Text is optional — players hear the original line before they record.</p>
               )}
               <div className="draft-lines">
                 {lines.map((l, i) => {
                   const isActive = l.key === activeKey;
-                  const c = chars.find((x) => x.key === l.charKey) || chars[0];
                   return (
                     <div
                       key={l.key}
                       className={cls('draft-line', isActive && 'is-active')}
-                      style={{ borderLeftColor: c?.color }}
                       onClick={() => setActiveKey(l.key)}
                     >
                       <div className="draft-line-top">
                         <span className="draft-line-num">{i + 1}</span>
-                        <select
-                          value={l.charKey}
-                          aria-label={`Line ${i + 1} character`}
-                          onChange={(e) => updateLine(l.key, { charKey: e.target.value })}
-                        >
-                          {chars.map((ch) => (
-                            <option key={ch.key} value={ch.key}>
-                              {ch.emoji} {ch.name}
-                            </option>
-                          ))}
-                        </select>
                         <span className="time-inputs">
                           <label className="small muted">
                             start
@@ -1053,7 +918,7 @@ export function Maker({ navigate, profile }: Props) {
                         <input
                           value={l.text}
                           maxLength={180}
-                          placeholder="What does this character say?"
+                          placeholder="What does this line say? (optional)"
                           aria-label={`Line ${i + 1} text`}
                           onChange={(e) => updateLine(l.key, { text: e.target.value })}
                         />
@@ -1085,8 +950,8 @@ export function Maker({ navigate, profile }: Props) {
                 })}
               </div>
               <p className="small muted">
-                Lines play in start-time order. Keep each line short enough to fit its timing window — actors get a lead-in and must finish by the end cue.
-                Text is optional: leave it empty and the actor just listens to the original line before recording.
+                Lines play in start-time order. Keep each line short enough to fit its timing window — players get a lead-in and must finish by the end cue.
+                Text is optional: leave it empty and the player just listens to the original line before recording.
               </p>
             </section>
 

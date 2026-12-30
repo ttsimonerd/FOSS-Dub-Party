@@ -53,7 +53,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
   );
 
   const allDone = progress.length > 0 && progress.every((x) => x.done);
-  const actorsLeft = progress.filter((x) => !x.done).length;
+  const playersLeft = progress.filter((x) => !x.done).length;
 
   const myLines = useMemo(() => linesForPlayer(room, me), [room, me]);
 
@@ -67,13 +67,13 @@ export function GreenRoom({ room, me, isHost }: Props) {
           ? 'Your takes are in! Hang out while the others finish.'
           : 'Green room';
   const statusText = isSpectator
-    ? 'You do not have a role this round, but you can chat, play the duel, react and vote at the end.'
+    ? 'You joined during this round, so you can chat, play the mini-game, react and vote at the end.'
     : room.settings.inTurns && currentTurn && currentTurn.id !== me
       ? `${currentTurn.name} is recording their lines. When it's your turn, the recording booth opens for you.`
       : allDone
         ? 'Roll the cameras — the premiere is about to begin.'
         : mePlayer?.done
-          ? `${actorsLeft} ${plural(actorsLeft, 'actor')} still recording. Play a duel or chat while you wait.`
+          ? `${playersLeft} ${plural(playersLeft, 'player')} still recording. Play a duel or chat while you wait.`
           : 'Grab your headset — waiting for the room.';
 
   const myTap = m.taps[me];
@@ -138,7 +138,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                 type="button"
                 className="btn"
                 onClick={() => void act('premiere:force', {}, 'Skipping to the premiere…')}
-                title="Start the premiere now, even if some actors are still recording"
+                title="Start the premiere now, even if some players are still recording"
               >
                 Skip to premiere ⏭
               </button>
@@ -164,10 +164,6 @@ export function GreenRoom({ room, me, isHost }: Props) {
 
           <div className="actor-progress">
             {progress.map(({ player: p, total, recorded, done }) => {
-              const roleIds = Object.entries(room.cast)
-                .filter(([, ids]) => ids.includes(p.id))
-                .map(([cid]) => cid);
-              const castChars = room.clip.characters.filter((c) => roleIds.includes(c.id));
               const recordingNow = !done && p.connected && (room.settings.inTurns ? room.turnPlayerId === p.id : true);
               return (
                 <div key={p.id} className={cls('actor-row', done && 'is-done', recordingNow && 'is-recording')}>
@@ -177,9 +173,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                       {p.name}
                       {p.id === me && <span className="you-tag">you</span>}
                     </strong>
-                    <span className="small muted">
-                      {castChars.map((c) => `${c.emoji} ${c.name}`).join(' · ') || 'Spectator'}
-                    </span>
+                    <span className="small muted">All lines open</span>
                   </div>
                   <div className="actor-state">
                     {done ? (
@@ -197,7 +191,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                 </div>
               );
             })}
-            {progress.length === 0 && <p className="small muted">No actors cast yet.</p>}
+            {progress.length === 0 && <p className="small muted">No players in this round yet.</p>}
           </div>
         </section>
 
@@ -220,7 +214,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
               <button type="button" className="btn btn-big btn-cyan" onClick={startDuel}>
                 Start a duel
               </button>
-              <span className="small muted">Anyone can start one while actors record.</span>
+              <span className="small muted">Anyone can start one while others record.</span>
             </div>
           )}
 
@@ -284,10 +278,9 @@ export function GreenRoom({ room, me, isHost }: Props) {
                 const take = chosenTake(room.takes, me, l.lineIndex);
                 return (
                   <div key={l.lineIndex} className="my-take-row">
-                    <Avatar emoji={l.character.emoji} color={l.character.color} size={28} />
                     <div className="my-take-info">
                       <span className="small muted">
-                        {l.character.name} · {l.line.text.trim() ? `“${l.line.text.length > 64 ? `${l.line.text.slice(0, 64)}…` : l.line.text}”` : '♪ ♪'}
+                        Line {l.lineIndex + 1} · {l.line.text.trim() ? `“${l.line.text.length > 64 ? `${l.line.text.slice(0, 64)}…` : l.line.text}”` : '♪ ♪'}
                       </span>
                     </div>
                     {take ? (

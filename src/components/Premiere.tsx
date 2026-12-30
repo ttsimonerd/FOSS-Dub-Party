@@ -6,7 +6,7 @@ import { loadClipAudio } from '../lib/guide';
 import { Avatar } from './Bits';
 import { Stage } from './Stage';
 import { ReactionBar, useReactionKeys } from './ReactionLayer';
-import { chosenTake, cls, formatTime, passCast, playerById } from '../lib/util';
+import { chosenTakeForLine, cls, formatTime, playerById } from '../lib/util';
 
 type Props = { room: RoomState; me: string; isHost: boolean };
 
@@ -14,8 +14,6 @@ type PlayPhase = 'preparing' | 'countdown' | 'playing' | 'ended';
 
 export function Premiere({ room, me, isHost }: Props) {
   const pre = room.premiere!;
-  const passIdx = pre.currentPass;
-  const pass = pre.passes[passIdx];
   const clip = room.clip;
 
   const [phase, setPhase] = useState<PlayPhase>('preparing');
@@ -33,7 +31,7 @@ export function Premiere({ room, me, isHost }: Props) {
   const takeLinesRef = useRef<Set<number>>(new Set());
   const soundModeRef = useRef<'backing' | 'video'>('video');
 
-  const passKey = `${passIdx}:${pre.premiereAt}`;
+  const premiereKey = String(pre.premiereAt);
   useReactionKeys(true);
 
   useEffect(() => {
@@ -50,7 +48,7 @@ export function Premiere({ room, me, isHost }: Props) {
       try {
         // Decode the takes and the optional background track together.
         const [r, b] = await Promise.all([
-          preparePass(room, passIdx).catch(() => null),
+          preparePass(room).catch(() => null),
           clip.backingUrl ? loadClipAudio(clip.backingUrl) : Promise.resolve(null),
         ]);
         if (r) {
@@ -154,28 +152,16 @@ export function Premiere({ room, me, isHost }: Props) {
         v.muted = true;
       }
     };
-    // Restart the whole playback pipeline when the pass or its start time changes.
-  }, [passKey]);
+    // Restart the whole playback pipeline when the premiere start time changes.
+  }, [premiereKey]);
 
   const activeIndex = useMemo(() => {
     if (phase !== 'playing') return -1;
     return clip.lines.findIndex((l) => time >= l.start && time < l.end);
   }, [clip, time, phase]);
   const activeLine = activeIndex >= 0 ? clip.lines[activeIndex] : null;
-  const activeChar = activeLine ? clip.characters.find((c) => c.id === activeLine.characterId) : null;
-  const mapping = useMemo(() => passCast(room, passIdx), [room, passIdx]);
-  const activePlayerId = activeLine ? mapping[activeLine.characterId] : null;
-  const activePlayer = activePlayerId ? playerById(room, activePlayerId) : null;
-  const activeTake = activeLine && activePlayerId ? chosenTake(room.takes, activePlayerId, activeIndex) : null;
-
-  const passCastRows = clip.characters.map((c) => {
-    const ids = room.cast[c.id] || [];
-    const pid = mapping[c.id];
-    const p = pid ? playerById(room, pid) : null;
-    return { character: c, player: p, side: ids.length === 2 ? (ids[0] === pid ? 'A' : 'B') : null, versus: ids.length === 2 };
-  });
-
-  const isLastPass = passIdx + 1 >= pre.passes.length;
+  const activeTake = activeLine ? chosenTakeForLine(room.takes, activeIndex) : null;
+  const activePlayer = activeTake ? playerById(room, activeTake.playerId) : null;
 
   return (
     <div className="premiere">
@@ -184,26 +170,15 @@ export function Premiere({ room, me, isHost }: Props) {
           <span className="eyebrow">🎬 World premiere</span>
           <h2>
             {clip.emoji} {clip.title}
-            {pre.passes.length > 1 && <span className="pass-label"> — {pass.label}</span>}
           </h2>
         </div>
         <div className="btn-row wrap center">
-          {pre.passes.length > 1 && (
-            <div className="pass-chips" aria-label="Premiere passes">
-              {pre.passes.map((p) => (
-                <span key={p.index} className={cls('pass-chip', p.index === passIdx && 'is-active', p.index < passIdx && 'is-past')}>
-                  {p.index < passIdx ? '✓ ' : ''}
-                  {p.label}
-                </span>
-              ))}
-            </div>
-          )}
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCaptions((c) => !c)} aria-pressed={captions}>
             CC {captions ? 'on' : 'off'}
           </button>
           {isHost && (
             <button type="button" className="btn btn-sm" onClick={() => void act('premiere:skip', {}, 'Skipping ahead…')}>
-              {isLastPass ? 'End premiere ⏭' : 'Next version ⏭'}
+              End premiere ⏭
             </button>
           )}
         </div>
@@ -222,7 +197,6 @@ export function Premiere({ room, me, isHost }: Props) {
             )}
             {phase === 'countdown' && (
               <>
-                <span className="overlay-pass">{pass.label}</span>
                 <span className="overlay-count">{countdown > 0 ? countdown : 'GO'}</span>
                 <strong>Live in {Math.max(1, countdown)}…</strong>
                 <span className="small">Grab your popcorn and get your reaction keys ready (1–5)</span>
@@ -231,9 +205,9 @@ export function Premiere({ room, me, isHost }: Props) {
             {phase === 'ended' && (
               <>
                 <span className="overlay-emoji">🎉</span>
-                <strong>{pass.label} — that's a wrap!</strong>
+                <strong>That's a wrap!</strong>
                 <span className="small">
-                  {isLastPass ? (room.isSolo ? 'Counting your Dub Score…' : 'Voting opens in a moment…') : 'Next version is loading…'}
+                  {room.isSolo ? 'Counting your Dub Score…' : 'Voting opens in a moment…'}
                 </span>
               </>
             )}
@@ -253,9 +227,7 @@ export function Premiere({ room, me, isHost }: Props) {
 
       <div className="subtitle-bar" aria-live="polite">
         {captions && activeLine ? (
-          <span>
-            <b style={{ color: activeChar?.color }}>{activeChar?.name}:</b> {activeLine.text.trim() ? `“${activeLine.text}”` : '♪ ♪'}
-          </span>
+          <span>{activeLine.text.trim() ? `“${activeLine.text}”` : '♪ ♪'}</span>
         ) : (
           <span className="muted small">
             {phase === 'playing' ? '♪ …' : phase === 'ended' ? 'Applause!' : 'Subtitles appear here when someone speaks.'}
@@ -265,7 +237,7 @@ export function Premiere({ room, me, isHost }: Props) {
 
       {missing > 0 && phase !== 'playing' && (
         <p className="small muted center">
-          🎧 {missing} {missing === 1 ? 'line has' : 'lines have'} no take this pass —{' '}
+          🎧 {missing} {missing === 1 ? 'line has' : 'lines have'} no take —{' '}
           {clip.backingUrl ? 'the background track plays on its own.' : 'the original voices stay in.'}
         </p>
       )}
@@ -273,15 +245,23 @@ export function Premiere({ room, me, isHost }: Props) {
       <div className="premiere-bottom">
         <section className="card now-speaking">
           <span className="eyebrow">Now speaking</span>
-          {activeChar && activePlayer ? (
+          {activeLine ? (
             <div className="speaker-row">
-              <Avatar emoji={activeChar.emoji} color={activeChar.color} size={58} ring />
+              <Avatar
+                emoji={activePlayer ? activePlayer.emoji : '🎞️'}
+                color={activePlayer ? activePlayer.color : '#8b93a8'}
+                size={58}
+                ring
+              />
               <div>
-                <div className="speaker-char">{activeChar.name}</div>
-                <div className="speaker-actor">
-                  voiced by <strong style={{ color: activePlayer.color }}>{activePlayer.name}</strong>
-                  {activePlayerId === me ? ' (you!)' : ''}
-                  {activeTake ? ` · timing ${activeTake.score}` : ' · no take (original audio)'}
+                <div className="speaker-name">
+                  {activePlayer ? activePlayer.name : 'Original audio'}
+                  {activePlayer?.id === me ? ' (you!)' : ''}
+                </div>
+                <div className="speaker-meta">
+                  {activeTake
+                    ? `Line ${activeIndex + 1} · timing ${activeTake.score}`
+                    : `Line ${activeIndex + 1} · no take`}
                 </div>
               </div>
             </div>
@@ -293,28 +273,6 @@ export function Premiere({ room, me, isHost }: Props) {
           <div className="premiere-reactions">
             <ReactionBar showKeys />
             <span className="small muted">Keys 1–5 send reactions to everyone.</span>
-          </div>
-        </section>
-
-        <section className="card cast-strip">
-          <span className="eyebrow">Cast {pre.passes.length > 1 ? `· ${pass.label}` : ''}</span>
-          <div className="cast-strip-rows">
-            {passCastRows.map(({ character, player, side, versus }) => (
-              <div key={character.id} className={cls('cast-strip-row', activeChar?.id === character.id && 'is-speaking')}>
-                <Avatar emoji={character.emoji} color={character.color} size={30} />
-                <span className="cast-strip-char">{character.name}</span>
-                <span className="cast-strip-arrow">→</span>
-                {player ? (
-                  <span className="cast-strip-player">
-                    <Avatar emoji={player.emoji} color={player.color} src={player.avatarUrl} size={22} />
-                    {player.name}
-                    {side && <span className={cls('side-tag', side === 'A' ? 'side-a' : 'side-b')}>{versus ? `Version ${side}` : side}</span>}
-                  </span>
-                ) : (
-                  <span className="small muted">uncast</span>
-                )}
-              </div>
-            ))}
           </div>
         </section>
       </div>

@@ -5,7 +5,7 @@ import { emit } from '../lib/socket';
 import { toast } from '../lib/toast';
 import { act } from '../lib/actions';
 import { analyzeLine, loadClipAudio, type LineGuideData } from '../lib/guide';
-import { Avatar, ScorePill, Spinner } from './Bits';
+import { ScorePill, Spinner } from './Bits';
 import { Stage } from './Stage';
 import { LineGuide, type GuidePhase } from './LineGuide';
 import { cls, linesForPlayer, plural, scoreLabel } from '../lib/util';
@@ -67,7 +67,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
   useEffect(() => {
     if (!myLines.length) return;
     if (activeLine != null && myLines.some((l) => l.lineIndex === activeLine)) return;
-    const missing = myLines.find((l) => !room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex));
+    const missing = myLines.find((l) => !room.takes.some((t) => t.lineIndex === l.lineIndex));
     setActiveLine((missing ?? myLines[0]).lineIndex);
     // Only re-pick when the line set or clip changes; take updates must not reset the tab.
   }, [myLines.length, room.clip.id]);
@@ -335,7 +335,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
         setActiveLine((curActive) => {
           if (!firstTake) return curActive;
           const has = (idx: number) =>
-            room.takes.some((t) => t.playerId === me && t.lineIndex === idx) || idx === cur.lineIndex;
+            room.takes.some((t) => t.lineIndex === idx) || idx === cur.lineIndex;
           const remaining = myLines.find((l) => !has(l.lineIndex));
           return remaining ? remaining.lineIndex : curActive;
         });
@@ -444,11 +444,13 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
     void act('take:delete', { takeId: t.id }, 'Take deleted.');
   };
 
-  const allDone = myLines.length > 0 && myLines.every((l) => room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex));
-  const missingCount = myLines.filter((l) => !room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex)).length;
+  const myTakeCount = room.takes.filter((t) => t.playerId === me).length;
+  const missingCount = clip.lines.filter((_, idx) => !room.takes.some((t) => t.lineIndex === idx)).length;
+  const allCovered = missingCount === 0;
+  const canFinish = allCovered || (room.settings.inTurns && myTakeCount > 0);
 
   const finish = async () => {
-    if (!allDone || finishing) return;
+    if (!canFinish || finishing) return;
     setFinishing(true);
     stopTakePlayback();
     if (previewing) stopPreview();
@@ -459,7 +461,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
   if (!current) {
     return (
       <div className="card empty-card">
-        <h3>No lines assigned</h3>
+        <h3>Spectator pass</h3>
         <p className="muted">You are watching this round as a spectator. Hang tight for the premiere!</p>
       </div>
     );
@@ -469,16 +471,16 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
   const lineDur = line.end - line.start;
   const atLimit = takesForCurrent.length >= maxTakes;
   const busy = recPhase !== 'idle';
-  const nextMissing = myLines.find((l) => !room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex));
+  const nextMissing = myLines.find((l) => !room.takes.some((t) => t.lineIndex === l.lineIndex));
 
   return (
     <div className="recorder">
       <div className="rec-stage card">
         <div className="rec-stage-head">
           <div className="rec-now">
-            <span className="eyebrow">{room.settings.inTurns ? 'Your turn — record your lines' : 'Blind recording'}</span>
+            <span className="eyebrow">{room.settings.inTurns ? 'Your turn — record any line' : 'Blind recording'}</span>
             <h2>
-              {current.character.name} <span className="muted">· your line {myLines.findIndex((l) => l.lineIndex === current.lineIndex) + 1} of {myLines.length}</span>
+              Line {current.lineIndex + 1} <span className="muted">of {clip.lines.length}</span>
             </h2>
           </div>
           <span className="pill pill-ghost small">🎧 listen, then record</span>
@@ -585,8 +587,8 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
 
       <div className="rec-panel">
         <div className="line-tabs" role="tablist" aria-label="Your lines">
-          {myLines.map((l, i) => {
-            const has = room.takes.some((t) => t.playerId === me && t.lineIndex === l.lineIndex);
+          {myLines.map((l) => {
+            const has = room.takes.some((t) => t.lineIndex === l.lineIndex);
             return (
               <button
                 key={l.lineIndex}
@@ -597,9 +599,8 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
                 disabled={busy}
                 onClick={() => selectLine(l.lineIndex)}
               >
-                <span className="line-tab-num">{has ? '✓' : i + 1}</span>
-                <Avatar emoji={l.character.emoji} color={l.character.color} size={22} />
-                <span className="line-tab-name">{l.character.name}</span>
+                <span className="line-tab-num">{has ? '✓' : l.lineIndex + 1}</span>
+                <span className="line-tab-name">Line {l.lineIndex + 1}</span>
               </button>
             );
           })}
@@ -607,9 +608,8 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
 
         <div className="card line-card">
           <div className="line-head">
-            <Avatar emoji={current.character.emoji} color={current.character.color} size={44} />
             <div>
-              <span className="eyebrow">{current.character.name} says</span>
+              <span className="eyebrow">Line {current.lineIndex + 1}</span>
               <div className="small muted">
                 Match the loudness bars and the pitch line of the original. Your voice draws in cyan on top.
               </div>
@@ -620,7 +620,7 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
         <div className="card takes-card">
           <div className="card-head">
             <h3>Your takes for this line</h3>
-            <span className="small muted">★ = plays at the premiere</span>
+            <span className="small muted">★ = plays at the premiere (one take per line)</span>
           </div>
           {takesForCurrent.length === 0 && <p className="small muted">No takes yet. Hit record when you are ready!</p>}
           <div className="take-list">
@@ -646,9 +646,9 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
                     type="button"
                     className="btn btn-sm btn-ghost"
                     onClick={() => recordAnotherCheck(t)}
-                    disabled={busy || t.starred}
+                    disabled={busy}
                     aria-label={`Delete take ${i + 1}`}
-                    title={t.starred ? 'Star another take first to delete this one' : 'Delete this take'}
+                    title="Delete this take"
                   >
                     🗑
                   </button>
@@ -661,19 +661,21 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
         <div className="finish-bar">
           <div className="start-info">
             <strong>
-              {allDone ? 'All your lines have a take!' : `${missingCount} ${plural(missingCount, 'line')} still to record`}
+              {allCovered ? 'Every line has a take!' : `${missingCount} ${plural(missingCount, 'line')} still need a take`}
             </strong>
             <span className="small muted">
-              {room.settings.inTurns ? 'When you finish, the next actor gets their turn.' : 'When everyone finishes, the premiere starts automatically.'}
+              {room.settings.inTurns
+                ? 'When you finish your turn, the next player gets a turn.'
+                : 'Anyone can record any open line. When everyone finishes, the premiere starts.'}
             </span>
           </div>
           <div className="btn-row wrap">
-            {nextMissing && allDone === false && nextMissing.lineIndex !== current.lineIndex && (
+            {nextMissing && nextMissing.lineIndex !== current.lineIndex && (
               <button type="button" className="btn" onClick={() => selectLine(nextMissing.lineIndex)} disabled={busy}>
                 Next open line →
               </button>
             )}
-            <button type="button" className="btn btn-big btn-pink" onClick={() => void finish()} disabled={!allDone || finishing || busy}>
+            <button type="button" className="btn btn-big btn-pink" onClick={() => void finish()} disabled={!canFinish || finishing || busy}>
               {finishing ? 'Finishing…' : '✅ Finish my takes'}
             </button>
             {isHost && (

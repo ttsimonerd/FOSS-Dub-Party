@@ -272,7 +272,7 @@ function JoinGate({
         <h2>
           Join party <span className="mono hl-yellow">{clean}</span>
         </h2>
-        <p className="muted small">Pick how you want to appear, then jump into the lobby. You can be a spectator if the cast is full.</p>
+        <p className="muted small">Pick how you want to appear, then jump into the lobby. Late joiners watch the current round as spectators.</p>
         {discord ? (
           <div className="discord-user">
             <Avatar emoji={profile.emoji} color={profile.color} src={profile.avatarUrl} size={56} />

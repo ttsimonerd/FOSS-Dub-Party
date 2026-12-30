@@ -5,32 +5,32 @@ import { downloadBlob, renderDubWav, safeFilePart } from '../lib/audio';
 import { toast } from '../lib/toast';
 import { Avatar, Progress } from './Bits';
 import { ReactionBar, useReactionKeys } from './ReactionLayer';
-import { buildSchedule, cls, linesForPlayer, plural, playerById, scoreLabel } from '../lib/util';
+import { buildSchedule, cls, plural, playerById, scoreLabel } from '../lib/util';
 
 type Props = { room: RoomState; me: string; isHost: boolean };
 
 export function Results({ room, me, isHost }: Props) {
   const res = room.results!;
   const clip = room.clip;
-  const [downloading, setDownloading] = useState<number | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
   useReactionKeys(true);
 
   const candidates = room.candidates.map((id) => playerById(room, id)).filter((p) => p !== null);
   const scores = [...res.dubScores].sort((a, b) => b.score - a.score || b.takesCounted - a.takesCounted);
 
-  const download = async (passIndex: number, label: string) => {
-    if (downloading != null) return;
-    setDownloading(passIndex);
+  const download = async () => {
+    if (downloading) return;
+    setDownloading(true);
     toast('Mixing your dub into a WAV file…', 'info');
     try {
-      const blob = await renderDubWav(room, passIndex);
-      downloadBlob(blob, `dub-party-${safeFilePart(clip.id)}-${safeFilePart(label)}.wav`);
+      const blob = await renderDubWav(room);
+      downloadBlob(blob, `dub-party-${safeFilePart(clip.id)}.wav`);
       toast('Download ready — check your downloads folder!', 'ok');
     } catch {
       toast('Could not render the download. Some takes may not be playable in this browser.', 'err');
     } finally {
-      setDownloading(null);
+      setDownloading(false);
     }
   };
 
@@ -54,8 +54,7 @@ export function Results({ room, me, isHost }: Props) {
           {res.solo ? 'Solo dub complete!' : bestWinners.length ? `${bestWinners.map((p) => p.name).join(' & ')} ${bestWinners.length > 1 ? 'share' : 'takes'} Best Voice!` : 'The dub is in the can!'}
         </h2>
         <p className="muted">
-          {clip.emoji} {clip.title} · {clip.lines.length} {plural(clip.lines.length, 'line')} · {candidates.length} {plural(candidates.length, 'actor')}
-          {res.passLabels.length > 1 ? ` · ${res.passLabels.length} versions` : ''}
+          {clip.emoji} {clip.title} · {clip.lines.length} {plural(clip.lines.length, 'line')} · {candidates.length} {plural(candidates.length, 'player')}
         </p>
       </section>
 
@@ -96,48 +95,6 @@ export function Results({ room, me, isHost }: Props) {
                     <Progress value={res.maxVotes ? votes / res.maxVotes : 0} label={`${p.name} votes`} />
                   </div>
                   <span className="mono small tally-num">{votes}</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {Object.keys(res.vsResults).length > 0 && (
-        <section className="card">
-          <div className="card-head">
-            <div>
-              <span className="eyebrow">Versus results</span>
-              <h3>⚔️ Head-to-head duels</h3>
-            </div>
-          </div>
-          <div className="vs-results">
-            {Object.entries(res.vsResults).map(([cid, r]) => {
-              const ch = clip.characters.find((c) => c.id === cid);
-              const a = playerById(room, r.a);
-              const b = playerById(room, r.b);
-              if (!ch || !a || !b) return null;
-              return (
-                <div key={cid} className="vs-result" style={{ borderColor: ch.color }}>
-                  <div className="vs-result-head">
-                    <Avatar emoji={ch.emoji} color={ch.color} size={36} />
-                    <strong>{ch.name}</strong>
-                  </div>
-                  <div className="vs-result-sides">
-                    {[a, b].map((p, i) => {
-                      const votes = i === 0 ? r.votesA : r.votesB;
-                      const won = r.winnerId === p.id;
-                      return (
-                        <div key={p.id} className={cls('vs-result-side', won && 'is-winner', r.tied && 'is-tie')}>
-                          <span className={cls('vs-side', i === 0 ? 'side-a' : 'side-b')}>{i === 0 ? 'A' : 'B'}</span>
-                          <Avatar emoji={p.emoji} color={p.color} src={p.avatarUrl} size={40} />
-                          <strong>{p.name}</strong>
-                          <span className="mono">{votes} {plural(votes, 'vote')}</span>
-                          <span className="small">{r.tied ? '🤝 Tie' : won ? '🏆 Winner' : '—'}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               );
             })}
@@ -195,22 +152,15 @@ export function Results({ room, me, isHost }: Props) {
           <span className="small muted">WAV audio · built in your browser</span>
         </div>
         <div className="btn-row wrap">
-          {(res.passLabels.length ? res.passLabels : ['Full cut']).map((label, i) => {
-            const scheduled = buildSchedule(room, i);
-            const silent = scheduled.filter((s) => !s.take).length;
+          {(() => {
+            const silent = buildSchedule(room).filter((s) => !s.take).length;
             return (
-              <button
-                key={`${label}-${i}`}
-                type="button"
-                className="btn btn-cyan"
-                onClick={() => void download(i, label)}
-                disabled={downloading != null}
-              >
-                {downloading === i ? 'Mixing…' : `⬇️ ${label}.wav`}
+              <button type="button" className="btn btn-cyan" onClick={() => void download()} disabled={downloading}>
+                {downloading ? 'Mixing…' : '⬇️ Download full cut.wav'}
                 {silent > 0 ? ` (${silent} silent)` : ''}
               </button>
             );
-          })}
+          })()}
           <ReactionBar />
         </div>
         <p className="small muted">
@@ -222,9 +172,9 @@ export function Results({ room, me, isHost }: Props) {
         {isHost ? (
           <>
             <button type="button" className="btn btn-big btn-yellow" onClick={() => void nextRound()} disabled={nextBusy}>
-              🔁 Next round — keep the cast
+              🔁 Next round
             </button>
-            <span className="small muted">Back to the lobby with the same cast. Swap the clip or the roles, then go again.</span>
+            <span className="small muted">Back to the lobby with the same players. Swap the clip, then go again.</span>
           </>
         ) : (
           <span className="pill pill-ghost">⏳ Waiting for the host to start the next round…</span>

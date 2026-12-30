@@ -1,4 +1,4 @@
-import type { MicPrefs, Profile, RoomState, Session, TakeMeta, Character, Line } from '../types';
+import type { MicPrefs, Profile, RoomState, Session, TakeMeta, Line } from '../types';
 
 export const AVATAR_EMOJIS = [
   '🙂', '😎', '🤠', '👽', '🤖', '🐸', '🦊', '🐼', '🦄', '👻', '🐙', '🦖',
@@ -202,48 +202,34 @@ export function chosenTake(takes: TakeMeta[], playerId: string, lineIndex: numbe
   return [...mine].sort((a, b) => b.createdAt - a.createdAt)[0];
 }
 
-/** Who speaks each character in a given premiere pass (Versus swaps contested roles on pass B). */
-export function passCast(room: RoomState, passIndex: number): Record<string, string> {
-  const pass = room.premiere?.passes?.[passIndex];
-  const out: Record<string, string> = {};
-  for (const c of room.clip.characters) {
-    if (pass?.contested && pass.contested[c.id]) out[c.id] = pass.contested[c.id];
-    else if ((room.cast[c.id] || []).length) out[c.id] = room.cast[c.id][0];
-  }
-  return out;
+/** The one take that plays for a line at the premiere (starred wins, otherwise the newest). */
+export function chosenTakeForLine(takes: TakeMeta[], lineIndex: number): TakeMeta | null {
+  const all = takes.filter((t) => t.lineIndex === lineIndex);
+  if (!all.length) return null;
+  const starred = all.filter((t) => t.starred).sort((a, b) => b.createdAt - a.createdAt);
+  if (starred.length) return starred[0];
+  return [...all].sort((a, b) => b.createdAt - a.createdAt)[0];
 }
 
 export type ScheduledLine = {
   lineIndex: number;
   line: Line;
-  character: Character;
-  playerId: string;
   take: TakeMeta | null;
 };
 
-/** Everything that should sound during one premiere pass, in order. */
-export function buildSchedule(room: RoomState, passIndex: number): ScheduledLine[] {
-  const mapping = passCast(room, passIndex);
-  const chars = new Map(room.clip.characters.map((c) => [c.id, c]));
-  const out: ScheduledLine[] = [];
-  room.clip.lines.forEach((line, lineIndex) => {
-    const playerId = mapping[line.characterId];
-    const character = chars.get(line.characterId);
-    if (!playerId || !character) return;
-    out.push({ lineIndex, line, character, playerId, take: chosenTake(room.takes, playerId, lineIndex) });
-  });
-  return out;
+/** Every line in order, with the take that should play at the premiere. */
+export function buildSchedule(room: RoomState): ScheduledLine[] {
+  return room.clip.lines.map((line, lineIndex) => ({
+    lineIndex,
+    line,
+    take: chosenTakeForLine(room.takes, lineIndex),
+  }));
 }
 
-export function linesForPlayer(room: RoomState, playerId: string): Array<{ lineIndex: number; line: Line; character: Character }> {
-  const chars = new Map(room.clip.characters.map((c) => [c.id, c]));
-  const out: Array<{ lineIndex: number; line: Line; character: Character }> = [];
-  room.clip.lines.forEach((line, lineIndex) => {
-    if (!(room.cast[line.characterId] || []).includes(playerId)) return;
-    const character = chars.get(line.characterId);
-    if (character) out.push({ lineIndex, line, character });
-  });
-  return out;
+export function linesForPlayer(room: RoomState, playerId: string): Array<{ lineIndex: number; line: Line }> {
+  const player = room.players.find((p) => p.id === playerId);
+  if (!player || player.isSpectator) return [];
+  return room.clip.lines.map((line, lineIndex) => ({ lineIndex, line }));
 }
 
 export function scoreLabel(score: number): string {

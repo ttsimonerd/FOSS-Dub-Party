@@ -3,7 +3,7 @@ import { clamp } from './util';
 
 /**
  * Visual guide data for the recording screen: the original line's loudness
- * waveform and pitch contour, so actors can copy the shape of the line.
+ * waveform and pitch contour, so players can copy the shape of the line.
  */
 
 export type LineGuideData = {

@@ -10,7 +10,7 @@ Put your own video clips in this folder. Dub Party finds them automatically — 
 
 ## Script files
 
-Each video needs a script (title, characters, lines and timings) to be playable. It lives next to the video with the same name:
+Each video needs a script (title, emoji, optional tagline, timed lines) to be playable. It lives next to the video with the same name:
 
 ```
 clips/
@@ -20,7 +20,7 @@ clips/
 
 You do not have to write the JSON by hand: open **Clip Maker** in the app, pick the video in the **Clips folder** list, fix the lines, and press **Save script to clips folder**.
 
-When you open a video that has no `.json` yet, Clip Maker asks the server to find the **talk parts** from the audio (via `ffmpeg`, no AI). Detected lines all go to the first character and have **no text** — text is optional and only used for subtitles. Detection is a simple loudness check, so loud music can add extra lines; drag or edit the timings by hand, and press **🔍 Find talk parts** to run it again.
+When you open a video that has no `.json` yet, Clip Maker asks the server to find the **talk parts** from the audio (via `ffmpeg`, no AI). Detected lines have **no text** — text is optional and only used for subtitles. Detection is a simple loudness check, so loud music can add extra lines; drag or edit the timings by hand, and press **🔍 Find talk parts** to run it again.
 
 A script looks like this:
 
@@ -30,20 +30,15 @@ A script looks like this:
   "emoji": "🗡️",
   "tagline": "Probationary goblin, full-time vibes",
   "duration": 16,
-  "characters": [
-    { "id": "thaldar", "name": "Thaldar", "emoji": "🧙", "color": "#ffd23f" },
-    { "id": "pip", "name": "Pip", "emoji": "🐸", "color": "#35d4f0" }
-  ],
   "lines": [
-    { "characterId": "thaldar", "text": "You turned her against me!", "start": 1, "end": 3.5 },
-    { "characterId": "pip", "text": "", "start": 4, "end": 6.5 }
+    { "text": "You turned her against me!", "start": 1, "end": 3.5 },
+    { "text": "", "start": 4, "end": 6.5 }
   ]
 }
 ```
 
 - `start` / `end` are in seconds from the start of the video.
-- `text` is optional: leave it out or use `""` and the line just has a timing. Actors listen to the original line and record over it; subtitles show `♪ ♪`.
-- `characterId` should match one of the character `id`s; if it is missing it falls back to the first character.
+- `text` is optional: leave it out or use `""` and the line just has a timing. Players listen to the original line and record over it; subtitles show `♪ ♪`.
 - A video without a `.json` file shows up in the Clip Maker as a draft and waits for its script.
 
 ## Background sound
@@ -72,7 +67,7 @@ On your own computer (not on the server), you can turn a raw video into a ready-
 npm run pack
 ```
 
-This starts a wizard with simple questions (video, local or cloud AI, part to keep, folders). Or run `npm run pack -- path/to/video.mp4 --clips clips` with flags. The packer needs `ffmpeg` and a Deepgram key (`DEEPGRAM_API_KEY`); an optional LLM key (`PACK_LLM_KEY`) adds the AI best-part pick, title, tagline, character names and cleaned subtitles. To keep everything local, add `--local`: WhisperX does speech-to-text on your GPU and Ollama runs the chat model (no cloud keys). It writes `<name>.mp4` (H.264/AAC, loudness normalised, max 720p and 2:30) and `<name>.json`, and also makes `packed/<name>.zip` with both files at the root. `--clips clips` copies them into this folder right away. Setup, local-AI steps and all options are in the main [README](../README.md#-clip-packer-ai-cli-optional).
+This starts a wizard with simple questions (video, local or cloud AI, part to keep, folders). Or run `npm run pack -- path/to/video.mp4 --clips clips` with flags. The packer needs `ffmpeg` and a Deepgram key (`DEEPGRAM_API_KEY`); an optional LLM key (`PACK_LLM_KEY`) adds the AI best-part pick, title, tagline and cleaned subtitles. To keep everything local, add `--local`: WhisperX does speech-to-text on your GPU and Ollama runs the chat model (no cloud keys). It writes `<name>.mp4` (H.264/AAC, loudness normalised, max 720p and 2:30) and `<name>.json`, and also makes `packed/<name>.zip` with both files at the root. `--clips clips` copies them into this folder right away. Setup, local-AI steps and all options are in the main [README](../README.md#-clip-packer-ai-cli-optional).
 
 ## Docker
 

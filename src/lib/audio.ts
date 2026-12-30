@@ -374,9 +374,9 @@ export function peakGain(buffer: AudioBuffer, autoLevel: boolean): number {
 
 export type PreparedTake = { item: ScheduledLine; buffer: AudioBuffer };
 
-/** Decode every chosen take that plays in one pass. Missing/broken takes are skipped. */
-export async function preparePass(room: RoomState, passIndex: number): Promise<{ prepared: PreparedTake[]; missing: number }> {
-  const schedule = buildSchedule(room, passIndex);
+/** Decode every chosen take that plays. Missing/broken takes are skipped. */
+export async function preparePass(room: RoomState): Promise<{ prepared: PreparedTake[]; missing: number }> {
+  const schedule = buildSchedule(room);
   const prepared: PreparedTake[] = [];
   let missing = 0;
   for (const item of schedule) {
@@ -459,9 +459,9 @@ function encodeWav(buffer: AudioBuffer): Blob {
   return new Blob([out], { type: 'audio/wav' });
 }
 
-/** Offline-render the dub for one premiere pass and return a 16-bit mono WAV. */
-export async function renderDubWav(room: RoomState, passIndex: number): Promise<Blob> {
-  const { prepared } = await preparePass(room, passIndex);
+/** Offline-render the final dub and return a 16-bit mono WAV. */
+export async function renderDubWav(room: RoomState): Promise<Blob> {
+  const { prepared } = await preparePass(room);
   const sampleRate = getAudioCtx().sampleRate;
   const duration = Math.max(0.5, room.clip.duration + 0.4);
   const offline = new OfflineAudioContext(1, Math.ceil(duration * sampleRate), sampleRate);

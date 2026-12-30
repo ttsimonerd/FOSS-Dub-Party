@@ -191,13 +191,13 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
             <h1>
               Mute the clip.
               <br />
-              Cast your friends.
+              Grab the mic.
               <br />
               <span className="hl-pink">Record blind.</span> <span className="hl-yellow">Watch the premiere.</span>
             </h1>
             <p className="hero-lead">
-              Dub Party is a free, open-source browser party game for 2–8 players (or a solo run). Everyone voices their own
-              characters at the same time, nobody hears anyone else until the big premiere, then the room votes for Best Voice.
+              Dub Party is a free, open-source browser party game for 2–8 players (or a solo run). Everyone can record any line
+              at the same time, nobody hears anyone else until the big premiere, then the room votes for Best Voice.
             </p>
             <div className="hero-cta">
               <button type="button" className="btn btn-big btn-pink" onClick={() => document.getElementById('play')?.scrollIntoView({ behavior: reducedMotionActive() ? 'auto' : 'smooth' })}>
@@ -333,7 +333,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
             <div className="tile tile-solo">
               <span className="tile-emoji">🎧</span>
               <h3>Solo run</h3>
-              <p>Voice every character yourself, then watch your own premiere and chase a 100 Dub Score.</p>
+              <p>Voice every line yourself, then watch your own premiere and chase a 100 Dub Score.</p>
               <button type="button" className="btn btn-big btn-pink" disabled={busy === 'solo'} onClick={() => void run('solo', () => createParty({ solo: true }))}>
                 {busy === 'solo' ? 'Setting the stage…' : 'Start solo run'}
               </button>
@@ -342,7 +342,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
             <button type="button" className="tile tile-maker" onClick={() => navigate('/maker')}>
               <span className="tile-emoji">✂️</span>
               <h3>Clip Maker</h3>
-              <p>Upload any video, mark the lines, add characters — then dub it with friends. Your clip joins the library.</p>
+              <p>Upload any video, mark the timed lines — then dub it with friends. Your clip joins the library.</p>
               <span className="tile-link">Open the Clip Maker →</span>
             </button>
 
@@ -361,7 +361,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
                       setHeroIdx(i);
                       window.scrollTo({ top: 0, behavior: reducedMotionActive() ? 'auto' : 'smooth' });
                     }}
-                    title={`${c.title} · ${formatTime(c.duration)} · ${c.characters.length} roles`}
+                    title={`${c.title} · ${formatTime(c.duration)} · ${c.lines.length} lines`}
                   >
                     <span>{c.emoji}</span>
                     <span className="mini-clip-name">{c.title}</span>
@@ -375,21 +375,21 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
         <section id="how" className="how-section">
           <div className="section-head">
             <span className="eyebrow">How it works</span>
-            <h2>From casting call to standing ovation</h2>
+            <h2>From clip to standing ovation</h2>
           </div>
           <ol className="how-steps">
             <li>
               <span className="step-num">1</span>
               <div>
-                <h3>Pick a clip &amp; cast the roles</h3>
-                <p>Choose a video clip (or your own upload). Drag friends onto characters — one actor per role, or two for a Versus duel. Extra friends spectate, chat and vote.</p>
+                <h3>Pick a clip &amp; share the mic</h3>
+                <p>Choose a video clip (or your own upload). Every player can record any line. Friends who join late can watch, chat and vote.</p>
               </div>
             </li>
             <li>
               <span className="step-num">2</span>
               <div>
                 <h3>Record blind</h3>
-                <p>Each actor sees the video, the line, and a pink waveform + pitch line to copy with their own voice. The original stays silent (the hint button plays it once). Your live mic draws on top in cyan, with a level meter. No one hears anyone else's takes — retake and star your best. In Turns mode, one actor records at a time in story order.</p>
+                <p>Each player picks any line and sees the video and a pink waveform + pitch line to copy with their own voice. The original stays silent (the hint button plays it once). Your live mic draws on top in cyan, with a level meter. No one hears anyone else's takes — retake and star your best. In Turns mode, one player records at a time.</p>
               </div>
             </li>
             <li>
@@ -403,7 +403,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               <span className="step-num">4</span>
               <div>
                 <h3>Premiere, vote, laugh</h3>
-                <p>The finished dub plays on every screen, in sync, with subtitles and emoji reactions on keys 1–5. Then the room votes Best Voice (and each Versus duel) while Dub Score rates only your timing. Download the dub as a WAV and go again.</p>
+                <p>The finished dub plays on every screen, in sync, with subtitles and emoji reactions on keys 1–5. Then the room votes Best Voice while Dub Score rates only your timing. Download the dub as a WAV and go again.</p>
               </div>
             </li>
           </ol>

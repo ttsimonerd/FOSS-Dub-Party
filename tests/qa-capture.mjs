@@ -4,8 +4,8 @@
  *   npm run build && node tests/qa-capture.mjs
  *
  * Spawns an isolated server, drives real browsers with a fake microphone through
- * the screens that the e2e smoke test does not cover (Green Room, spectator,
- * In Turns, Versus, solo, error states) at desktop and phone widths, and writes
+ * the screens that the e2e smoke test does not cover (Green Room, late spectator,
+ * In Turns, free-for-all, solo, error states) at desktop and phone widths, and writes
  * screenshots to QA_DIR (default /tmp/dubparty-qa).
  */
 import fs from 'node:fs';
@@ -82,22 +82,16 @@ async function joinRoom(page, base, code) {
   return page;
 }
 
-async function clearCast(page) {
-  await page.getByRole('button', { name: 'Clear', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.cast-chip').length === 0, null, { timeout: 4000 });
-  await page.waitForTimeout(150);
-}
-
-async function assign(page, playerName, roleIndex) {
-  await page.locator('.player-chip', { hasText: playerName }).first().click();
-  await page.locator('.cast-card').nth(roleIndex).click();
-  await page.waitForTimeout(200);
-}
-
 async function recordAllLines(page, max = 24) {
   for (let guard = 0; guard < max; guard++) {
-    const finish = page.locator('.finish-bar .btn-big.btn-pink');
-    if (await finish.isEnabled().catch(() => false)) return;
+    const total = await page.locator('.line-tab').count();
+    const done = await page.locator('.line-tab.has-take').count();
+    if (total > 0 && done >= total) return;
+    const next = page.getByRole('button', { name: /Next open line/i });
+    if (await next.count()) {
+      await next.click();
+      await page.waitForTimeout(150);
+    }
     const before = await page.locator('.line-tab.has-take').count();
     await page.locator('.record-actions .btn-yellow').click();
     await page.waitForFunction((b) => document.querySelectorAll('.line-tab.has-take').length > b, before, { timeout: 25000 });
@@ -121,8 +115,8 @@ async function startRecording(host) {
   await host.waitForSelector('.recorder, .greenroom');
 }
 
-/** Simple two-or-more player lobby with roles 0..assigned to names in order. */
-async function setupRoom(browser, base, hostProfile, guestProfiles, { viewport = DESKTOP, hostViewport = viewport, clear = true, beforeStart, cast } = {}) {
+/** Simple two-or-more player lobby with every player active. */
+async function setupRoom(browser, base, hostProfile, guestProfiles, { viewport = DESKTOP, hostViewport = viewport, beforeStart } = {}) {
   const host = await newPlayer(browser, base, hostProfile, hostViewport);
   const code = await hostRoom(host, base);
   const guests = [];
@@ -135,13 +129,6 @@ async function setupRoom(browser, base, hostProfile, guestProfiles, { viewport =
   }
   await host.waitForFunction((c) => document.querySelectorAll('.player-row').length === c, 1 + guests.length, { timeout: 8000 });
   if (beforeStart) await beforeStart(host, guests, code);
-  if (clear) {
-    await clearCast(host);
-    const names = [hostProfile.name, ...guestProfiles.map((g) => g.name)];
-    const plan = cast || names.map((name, i) => [name, i]);
-    for (const [name, roleIndex] of plan) await assign(host, name, roleIndex);
-    await host.waitForFunction((c) => document.querySelectorAll('.cast-chip').length === c, plan.length, { timeout: 5000 });
-  }
   return { host, guests, code };
 }
 
@@ -165,24 +152,24 @@ async function main() {
     }
   };
 
-  // ---------------------------------------------------------------- A. 3 players: spectator + Green Room + duel
-  await scenario('3 players: lobby, spectator, Green Room, duel, premiere, voting, results', async () => {
-    const { host: ana, guests: [ben, cy] } = await setupRoom(browser, srv.base, profiles.Ana, [profiles.Ben, profiles.Cy], {
-      cast: [['Ana', 0], ['Ben', 1]], // Cy stays in the wings as a spectator
-    });
+  // ---------------------------------------------------------------- A. 3 players: late spectator + Green Room + duel
+  await scenario('3 players: lobby, late spectator, Green Room, duel, premiere, voting, results', async () => {
+    const { host: ana, guests: [ben], code } = await setupRoom(browser, srv.base, profiles.Ana, [profiles.Ben]);
     await shot(ana, 'd-lobby-3p-host');
-    await shot(cy, 'd-lobby-3p-spectator');
-    await cy.locator('.cast-grid').scrollIntoViewIfNeeded();
-    await cy.waitForTimeout(200);
-    await shot(cy, 'd-lobby-3p-spectator-cast');
-    await cy.evaluate(() => window.scrollTo(0, 0));
+    await shot(ben, 'd-lobby-3p-guest');
 
     await startRecording(ana);
     log('  · host in recorder');
     await ben.waitForSelector('.recorder');
     log('  · ben in recorder');
+
+    // Cy joins after the round started and watches from the Green Room.
+    const cy = await newPlayer(browser, srv.base, profiles.Cy);
+    await joinRoom(cy, srv.base, code);
+    await shot(cy, 'd-gate-late-spectator');
+    await cy.locator('.gate-card .btn-yellow').click();
     await cy.waitForSelector('.greenroom');
-    log('  · spectating cy in greenroom');
+    log('  · late joiner cy in greenroom');
     await ana.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await cy.waitForTimeout(400);
     await shot(cy, 'd-greenroom-spectator-early');
@@ -209,7 +196,6 @@ async function main() {
     await ana.waitForTimeout(150);
     await shot(ana, 'd-greenroom-actor-top');
 
-    await recordAllLines(ben);
     await finish(ben);
     await ana.waitForSelector('.premiere', { timeout: 12000 });
     await cy.waitForSelector('.premiere', { timeout: 12000 });
@@ -227,8 +213,8 @@ async function main() {
     await shot(cy, 'd-results-3p-spectator');
   });
 
-  // ---------------------------------------------------------------- B. Versus
-  await scenario('Versus: two actors on one role, two passes, duel vote, results', async () => {
+  // ---------------------------------------------------------------- B. Free-for-all
+  await scenario('Free-for-all: any player records any line, extra take, single premiere, results', async () => {
     const ana = await newPlayer(browser, srv.base, profiles.Ana);
     const ben = await newPlayer(browser, srv.base, profiles.Ben);
     const code = await hostRoom(ana, srv.base);
@@ -236,42 +222,37 @@ async function main() {
     await ben.locator('.gate-card .btn-yellow').click();
     await ben.waitForSelector('.lobby');
     await ana.waitForFunction(() => document.querySelectorAll('.player-row').length === 2, null, { timeout: 8000 });
-    await clearCast(ana);
-    await assign(ana, 'Ana', 0);
-    await assign(ana, 'Ben', 0); // second actor on role 0 = Versus
-    await ana.waitForFunction(() => document.querySelectorAll('.cast-chip').length === 2, null, { timeout: 5000 });
-    await ana.locator('.cast-grid').scrollIntoViewIfNeeded();
-    await ana.waitForTimeout(200);
-    await shot(ana, 'd-lobby-versus-cast');
-    await ana.evaluate(() => window.scrollTo(0, 0));
+    await ana.waitForFunction(() => !document.querySelector('.cast-grid, .cast-card'), null, { timeout: 4000 });
+    await shot(ana, 'd-lobby-free-for-all');
     await ana.locator('.start-bar .btn-big').click();
     await ana.waitForSelector('.recorder');
     await ben.waitForSelector('.recorder');
     await ana.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await ben.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
-    await Promise.all([recordAllLines(ana), recordAllLines(ben)]);
+    await recordAllLines(ana);
+    await ben.waitForFunction(() => {
+      const btn = document.querySelector('.finish-bar .btn-big.btn-pink');
+      return btn && !btn.disabled;
+    }, null, { timeout: 15000 });
+    // Ben records a second take on a line that Ana already recorded.
+    await ben.locator('.line-tab').nth(1).click();
+    await ben.locator('.record-actions .btn-yellow').click();
+    await ben.waitForFunction(() => document.querySelectorAll('.takes-card .take-row').length > 0, null, { timeout: 25000 });
+    await shot(ben, 'd-free-for-all-extra-take');
     await Promise.all([finish(ana), finish(ben)]);
     await ana.waitForSelector('.premiere', { timeout: 12000 });
     await ana.waitForTimeout(4200);
-    await shot(ana, 'd-versus-premiere-passA');
-    await ana.getByRole('button', { name: /Next version/i }).click();
-    await ana.waitForFunction(() => /Version B/.test(document.querySelector('.premiere')?.textContent || ''), null, { timeout: 15000 });
-    await ana.waitForTimeout(4200);
-    await shot(ana, 'd-versus-premiere-passB');
+    await shot(ana, 'd-premiere-free-for-all');
     await ana.getByRole('button', { name: /End premiere/i }).click();
     await ana.waitForSelector('.voting', { timeout: 8000 });
     await ben.waitForSelector('.voting', { timeout: 8000 });
     await ana.waitForTimeout(400);
-    await shot(ana, 'd-versus-voting');
-    // Each player votes for the other side in the duel, then for Best Voice.
-    await ana.locator('.vs-choice.side-b').first().click();
-    await ben.locator('.vs-choice.side-a').first().click();
-    await ana.locator('.vote-card:not(:disabled)').first().click();
-    await ben.locator('.vote-card:not(:disabled)').first().click();
+    await shot(ana, 'd-voting-free-for-all');
+    for (const p of [ana, ben]) await p.locator('.vote-card:not(:disabled)').first().click();
     await ana.waitForSelector('.results', { timeout: 8000 });
     await ana.waitForTimeout(600);
-    await shot(ana, 'd-versus-results');
-    await shot(ben, 'd-versus-results-guest');
+    await shot(ana, 'd-results-free-for-all');
+    await shot(ben, 'd-results-free-for-all-guest');
   });
 
   // ---------------------------------------------------------------- C. In Turns
@@ -292,7 +273,10 @@ async function main() {
     await ben.waitForTimeout(400);
     await shot(ben, 'd-inturns-waiting-actor');
     await shot(ana, 'd-inturns-recorder');
-    await recordAllLines(ana);
+    // The active player records one line and can finish early; the rest stay open for Ben.
+    await ana.locator('.record-actions .btn-yellow').click();
+    await ana.waitForFunction(() => document.querySelectorAll('.line-tab.has-take').length >= 1, null, { timeout: 25000 });
+    await ana.waitForSelector('.takes-card .take-row');
     await finish(ana);
     await ana.waitForSelector('.greenroom', { timeout: 8000 });
     await ben.waitForSelector('.recorder', { timeout: 8000 });
@@ -356,14 +340,14 @@ async function main() {
     await shot(denied, 'd-state-mic-denied');
     await denied.context().close();
 
-    const { host, guests: [guest] } = await setupRoom(browser, srv.base, profiles.Ana, [profiles.Ben], { clear: false });
+    const { host, guests: [guest] } = await setupRoom(browser, srv.base, profiles.Ana, [profiles.Ben]);
     await host.locator('.player-row', { hasText: 'Ben' }).locator('button').click();
     await guest.getByText('The host removed you from the party.').waitFor({ timeout: 5000 }).catch(() => {});
     await guest.waitForTimeout(500);
     await shot(guest, 'd-state-kicked');
     await guest.context().close();
 
-    const { host: h2, guests: [g2] } = await setupRoom(browser, srv.base, profiles.Ana, [profiles.Cy], { clear: false });
+    const { host: h2, guests: [g2] } = await setupRoom(browser, srv.base, profiles.Ana, [profiles.Cy]);
     await h2.getByRole('button', { name: /^Leave$/ }).click();
     await g2.waitForTimeout(1400);
     await shot(g2, 'd-state-host-left');
@@ -394,9 +378,6 @@ async function main() {
     await host.waitForTimeout(500);
     await shot(host, 'p-lobby');
     await shot(host, 'p-lobby-full', { full: true });
-    await clearCast(host);
-    await assign(host, 'Ana', 0);
-    await assign(host, 'Ben', 1);
     await host.locator('.start-bar .btn-big').click();
     await host.waitForSelector('.recorder');
     await guest.waitForSelector('.recorder');

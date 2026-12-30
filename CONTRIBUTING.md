@@ -33,7 +33,7 @@ Keep the diff small and focused. If you change how the game plays, add or adjust
 ## Project conventions
 
 - **Keep it dependency-light.** No CSS framework (hand-written CSS in `src/styles.css`), no state library (React state + the room snapshot from the server), no native modules. Ask first before adding a package.
-- **The server is authoritative.** Phases, casting, timers, votes and results live in `server/realtime.js`; the client renders the serialized `room:state` snapshot and sends intents (`act('event', payload)`). Don't move game rules into the client.
+- **The server is authoritative.** Phases, takes, timers, votes and results live in `server/realtime.js`; the client renders the serialized `room:state` snapshot and sends intents (`act('event', payload)`). Don't move game rules into the client.
 - **Acks everywhere.** Socket events reply `{ ok: true, ... }` or `{ error: 'friendly message' }`. Surface errors with a toast.
 - **Copy & tone:** playful but clear, plain English, no jargon on screen. Server error messages are shown to players directly.
 - **Original content only.** Do not add assets, audio, clips, names or code from *Dub Night Live* or any other commercial game. Clips in `clips/` or in the community library must be videos and scripts you have the right to share.
@@ -44,7 +44,7 @@ Keep the diff small and focused. If you change how the game plays, add or adjust
 | I want to… | Look here |
 | --- | --- |
 | Add or edit a clip script | the `clips/` folder (drop a video and describe it in the Clip Maker) — see `clips/README.md` for the JSON format |
-| Change lobby / casting / settings UI | `src/components/Lobby.tsx` |
+| Change lobby / settings UI | `src/components/Lobby.tsx` |
 | Change recording behaviour or scoring | `src/components/Recorder.tsx`, `src/lib/audio.ts`, `src/lib/score.ts` |
 | Change premiere, voting or results | `src/components/Premiere.tsx`, `Voting.tsx`, `Results.tsx` |
 | Change game flow or room rules | `server/realtime.js` |

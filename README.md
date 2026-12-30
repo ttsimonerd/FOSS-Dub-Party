@@ -1,14 +1,14 @@
 # 🎙️ Dub Party
 
-**Mute the clip. Cast your friends. Record blind. Watch the premiere.**
+**Mute the clip. Grab the mic. Record blind. Watch the premiere.**
 
-Dub Party is a **free, open-source, browser-based party dubbing game** — a Gartic Phone-style room flow for dubbing clips together. Everyone gets a role, records their lines blind (nobody hears anyone else), then the whole room watches the finished dub premiere in sync and votes for **Best Voice**. No download, no account, no paywall.
+Dub Party is a **free, open-source, browser-based party dubbing game** — a Gartic Phone-style room flow for dubbing clips together. Everyone can record any line blind (nobody hears anyone else), then the whole room watches the finished dub premiere in sync and votes for **Best Voice**. No download, no account, no paywall.
 
-It is a self-hostable website with extra modes and tools. Your clips are **real videos**: drop them into the `clips/` folder on your server (or upload them in the Clip Maker), and actors copy a visual **waveform + pitch guide** of each line with their own voice. Optionally, players can log in with **Discord** to use their server nickname and avatar, and a small **/dub bot** can open a room for everyone in a voice channel.
+It is a self-hostable website with extra modes and tools. Your clips are **real videos**: drop them into the `clips/` folder on your server (or upload them in the Clip Maker), and players copy a visual **waveform + pitch guide** of each line with their own voice. Optionally, players can log in with **Discord** to use their server nickname and avatar, and a small **/dub bot** can open a room for everyone in a voice channel.
 
 ![Dub Party home page](docs/screenshots/home.png)
 
-| Lobby & casting | Blind recording |
+| Lobby & open lines | Blind recording |
 | --- | --- |
 | ![Lobby](docs/screenshots/lobby-cast.png) | ![Recorder](docs/screenshots/recorder.png) |
 | **Premiere** | **Voting** |
@@ -24,15 +24,15 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 - **Your own video clips from a folder** — drop `.mp4` / `.webm` / `.m4v` files into `clips/`; Dub Party finds them automatically. When you open a new video in the Clip Maker, it **finds the talk parts** from the audio (lightweight ffmpeg analysis, no AI) and fills the lines for you; you fix the timings and add text only if you want subtitles.
 - **Listen, then record (waveform + pitch guide)** — video on top, an optional line caption, a pink **reference waveform and pitch line** to copy, and your live mic waveform drawn on top in cyan with an input level meter. Hit *🎧 Listen & record*: the original line plays once in your headphones, then the mic opens on cue and you copy its shape with your voice. *🎙 Record silently* skips the listen step if you prefer a silent guide.
 - **Optional Discord login & bot** — log in with Discord to play with your **server nickname and avatar**, or run `/dub` in a voice channel so the bot opens a room and posts the join link with everyone's seats reserved.
-- **Versus duels** — put **two actors on the same character**. The premiere plays *Version A* and *Version B*, and the room votes on each duel.
-- **Green room + Reaction Duel mini-game** — finished actors chat, spam emoji, and play a reflex mini-game while the others record.
-- **Synced premiere** — the dub plays on every screen at the same time, with subtitles, a "now speaking" panel, and keyboard emoji reactions (keys 1–5).
-- **Voting & results** — Best Voice, Versus winners, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, and a **WAV download** of each pass.
-- **Solo run** — voice every character yourself, then watch your own premiere and chase a 100 Dub Score.
+- **Free-for-all lines** — every active player sees every line and can record any of them. No characters, roles or casting. Late joiners watch the current round as spectators.
+- **Green room + Reaction Duel mini-game** — finished players chat, spam emoji, and play a reflex mini-game while the others record.
+- **Synced premiere** — one cut of the dub plays on every screen at the same time, with subtitles, a "now speaking" panel, and keyboard emoji reactions (keys 1–5).
+- **Voting & results** — Best Voice, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, and a **WAV download** of the full cut.
+- **Solo run** — voice every line yourself, then watch your own premiere and chase a 100 Dub Score.
 - **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
-- **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI separates the speakers, writes clean subtitles, picks the best part of long videos, names the title/tagline/characters, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
+- **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI writes clean subtitles, picks the best part of long videos, writes the title/tagline/emoji, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
 - **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, noise processing presets, and mic test.
-- **In Turns mode** — actors record one at a time in story order instead of all at once.
+- **In Turns mode** — one player records at a time in turn order instead of all at once.
 - **Five themes + reduced motion** — pick **Studio Night** (default), **Daylight**, **Ocean**, **Ember** or **Cinema** in the profile popup (click your name at the top of the home page or a room). The same popup has a **Reduce motion** switch. Choices are saved in your browser and applied before the first paint, so there is no flash. The waveform guide board follows the theme; the pink waveform, orange pitch line and cyan live mic stay the same.
 - **Made for households & phones** — every page adapts to the window, from wide desktop down to small phones (no sideways scrolling), with reconnect-and-rejoin on a saved seat and host migration if the host drops.
 - **No required external services** — one Node process, in-memory rooms, local JSON + file storage. No database, no tracking. Discord is completely optional.
@@ -45,7 +45,7 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 | Platform | Any modern browser — desktop & mobile |
 | Rooms | 4-letter codes, invite links, public parties, Quick Match |
 | Custom content | Videos from the `clips/` folder + Clip Maker script/timing editor |
-| Modes | Party, Solo run, In Turns, Versus duels, spectating |
+| Modes | Party, Solo run, In Turns, late spectating |
 | Timing game | Dub Score leaderboard + cue masters, WAV export |
 | Extras | Reaction Duel mini-game, emoji reactions, lobby chat |
 | Hosting | `npm start`, Docker, Docker Compose, Coolify, any Node host |
@@ -153,7 +153,7 @@ docker run -d --name dub-party -p 3000:3000 \
 | `DISCORD_BOT_DISABLED` | — | Set to `1` to keep this server process from starting the bot (for example when the bot runs elsewhere) while `/api/discord/room` stays available. |
 | `INTERNAL_URL` | `http://127.0.0.1:$PORT` | Where the bot process reaches the Dub Party server. |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary used for talk-part detection and the Clip Packer (the Docker image already has it). |
-| `DEEPGRAM_API_KEY` | — | **Clip Packer CLI only.** Deepgram key for cloud speech-to-text with speakers. Without it (and without `--local`), the packer tries local WhisperX. |
+| `DEEPGRAM_API_KEY` | — | **Clip Packer CLI only.** Deepgram key for cloud speech-to-text. Without it (and without `--local`), the packer tries local WhisperX. |
 | `PACK_LLM_KEY` | `OPENAI_API_KEY` | **Clip Packer CLI only.** Optional key for an OpenAI-compatible chat model (best-part pick + clip metadata). Not needed for a local Ollama URL. |
 | `PACK_LLM_URL` | `https://api.openai.com/v1/chat/completions` | **Clip Packer CLI only.** Chat completions endpoint. With `--local` and no `PACK_LLM_URL`, it defaults to Ollama at `http://127.0.0.1:11434/v1/chat/completions`. |
 | `PACK_LLM_MODEL` | `gpt-4o-mini` (`qwen2.5:7b` with `--local`) | **Clip Packer CLI only.** Chat model name. |
@@ -162,7 +162,6 @@ docker run -d --name dub-party -p 3000:3000 \
 | `WHISPERX_MODEL` | `medium` | **Clip Packer CLI only.** Whisper model for WhisperX (`small`, `medium`, `large-v3`, …). Same as `--whisper-model`. |
 | `WHISPERX_DEVICE` | auto | **Clip Packer CLI only.** WhisperX device: `cuda` or `cpu`. |
 | `WHISPERX_COMPUTE_TYPE` | auto | **Clip Packer CLI only.** WhisperX compute type, for example `float16` on a GPU. |
-| `HF_TOKEN` | — | **Clip Packer CLI only.** Hugging Face read token for local WhisperX speaker separation (pyannote). Also accepts `HUGGINGFACE_TOKEN` or `HUGGING_FACE_HUB_TOKEN`. |
 
 Client dev-only variable: `VITE_SERVER_URL` (default `http://localhost:3000`) — where the Vite dev server proxies `/api`, `/uploads`, `/clips` and `/socket.io`.
 
@@ -203,12 +202,12 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=20
 ## 🎮 How to play
 
 1. **Open a room** — pick a stage name and emoji, then *Host a party* (share the 4-letter code or link), *Join with a code*, *Find a party*, *Quick match*, or *Solo run*.
-2. **Pick a clip & cast roles** — choose from the clip library (or a community clip). Drag players onto characters, or type a name in a role's pick box. Put two actors on one character for a **Versus** duel. Unassigned players spectate, chat and vote.
-3. **Listen, then record** — every role player sees the video, the line caption (if the clip has text), and a **waveform + pitch guide** for that line. Hit *🎧 Listen & record*: the original line plays once, then the mic opens on cue and you copy the pink reference shape with your voice while your mic draws on top in cyan, next to an input level meter. Record your take over the same window. *🎙 Record silently* opens the mic on cue over the silent shape guide instead. Retake and ★ star the take that should play at the premiere. When every line has a take, hit **Finish my takes**.
+2. **Pick a clip & share the mic** — choose from the clip library (or a community clip). Every active player sees every line and can record any of them. Friends who join after the round starts watch, chat and vote. In Turns mode, players get one turn each.
+3. **Listen, then record** — pick any line and see the video, the line caption (if the clip has text), and a **waveform + pitch guide** for that line. Hit *🎧 Listen & record*: the original line plays once, then the mic opens on cue and you copy the pink reference shape with your voice while your mic draws on top in cyan, next to an input level meter. Record your take over the same window. *🎙 Record silently* opens the mic on cue over the silent shape guide instead. The first take on a line is starred. You can retake and ★ star your best take; only one take per line plays at the premiere, across all players. When every line has a take, hit **Finish my takes**. In In Turns mode, you can finish after at least one take.
 4. **Green room** — while others finish, chat, send emoji bursts, or start a **Reaction Duel**: tap as soon as the button turns green. Tapping early is a false start.
-5. **Premiere** — the whole room watches in sync. One pass, or *Version A* / *Version B* when there are Versus duels. Use keys `1`–`5` for flying emoji reactions.
-6. **Vote** — vote for **Best Voice** (not yourself) and pick a winner in each Versus duel. Voting closes automatically when everyone has voted (or after 90 seconds); the host can close it early.
-7. **Results** — Best Voice, duel winners, the **Dub Score** timing leaderboard, and a **WAV download** of each pass. The host starts the next round — the cast is kept so you can swap the clip and go again.
+5. **Premiere** — the whole room watches one cut in sync. Use keys `1`–`5` for flying emoji reactions.
+6. **Vote** — vote for **Best Voice** (not yourself). Voting closes automatically when everyone has voted (or after 90 seconds); the host can close it early. Solo runs skip voting.
+7. **Results** — Best Voice, the **Dub Score** timing leaderboard, and a **WAV download** of the full cut. The host starts the next round with the same players; swap the clip and go again.
 
 ### Tips for good takes
 
@@ -229,16 +228,15 @@ Open **Clip Maker** from the home page (`/maker`).
 1. Drop video files (`.mp4` H.264, `.webm`, `.m4v`) into the `clips/` folder on the server — in Docker that is the mounted `./clips` host folder. No restart is needed: the folder is scanned on every request.
 2. In Clip Maker, the **Clips folder** list shows every video. A video without a script is marked *needs a script*.
 3. Press **Add script** / **Edit script** on a video. The editor loads the video from `/clips/<file>`.
-4. **Talk parts are found for you** — when a video has no script yet, the server reads its audio with ffmpeg and fills the Lines list with the parts where someone talks. Every line goes to the **first character** and has **no text** (text is optional, for subtitles). This is a simple loudness check, not AI: loud music or sound effects can trigger extra lines, so fix the timings by hand. Press *🔍 Find talk parts* any time to detect again (it replaces the current lines after a confirm).
+4. **Talk parts are found for you** — when a video has no script yet, the server reads its audio with ffmpeg and fills the Lines list with the parts where someone talks. Every line has **no text** by default (text is optional, for subtitles). This is a simple loudness check, not AI: loud music or sound effects can trigger extra lines, so fix the timings by hand. Press *🔍 Find talk parts* any time to detect again (it replaces the current lines after a confirm).
 5. **Add details** — title, emoji, optional tagline.
-6. **Add characters** — up to 8, each with a name, emoji and colour. Detected lines start on Character 1; change the speaker of a line with its character buttons.
-7. **Fix the lines** — play/scrub the video, hit *Add line at …*, drag a line on the timeline or use *Set line start* / *Set line end* (or the number fields), and type what the character says **only if you want subtitles**. The timeline bar shows every line in its character's colour.
-8. **Save script to clips folder** — writes `clips/<name>.json` next to the video (title, characters, timed lines). The clip is immediately playable in every party on this server. `clips/README.md` documents the JSON format if you prefer to write it by hand.
+6. **Fix the lines** — play/scrub the video, hit *Add line at …*, drag a line on the timeline or use *Set line start* / *Set line end* (or the number fields), and type what the line says **only if you want subtitles**. The timeline bar shows every timed line.
+7. **Save script to clips folder** — writes `clips/<name>.json` next to the video (title, emoji, optional tagline, timed lines). The clip is immediately playable in every party on this server. `clips/README.md` documents the JSON format if you prefer to write it by hand.
 
 ### Uploaded community clips
 
 1. **Pick a video** — MP4 (H.264), M4V or WebM, up to **120 MB** and **2:30** long.
-2. Fill in details, characters and lines the same way.
+2. Fill in details and lines the same way.
 3. **Publish clip to the library** — the video uploads to your server (`DATA_DIR/uploads`) and the clip is saved to the community library (`DATA_DIR/clips.json`). It then appears in every lobby's clip library, ready to be dubbed.
 4. **Your library** — clips you created are marked *yours* and can be deleted again from the Clip Maker page (deleting removes the clip and its video file; parties that already picked it keep it until they pick another).
 
@@ -247,8 +245,8 @@ Only upload videos you have the right to share. Keep it friendly.
 ### Background sound and the original voices
 
 - **Without a backing file**, the premiere keeps the video's own audio. It plays the clip's original voices and background between lines and for every line that has no take; under a line where someone recorded a take, the video audio is lowered automatically so the dub take sits on top.
-- **With a backing file**, the premiere plays your own background track instead and keeps the video muted. Put it in `clips/` next to the video with the same name plus `.backing`, for example `my-scene.mp4` + `my-scene.backing.mp3` (also `.wav`, `.ogg`, `.m4a`, `.aac`, `.opus`, `.flac`). Dub takes mix over the track; uncast or unrecorded lines just play the track.
-- **Text is optional** — a line with only `start` and `end` is valid. Actors listen to the original line and record over it; the premiere subtitles show `♪ ♪` for lines without text.
+- **With a backing file**, the premiere plays your own background track instead and keeps the video muted. Put it in `clips/` next to the video with the same name plus `.backing`, for example `my-scene.mp4` + `my-scene.backing.mp3` (also `.wav`, `.ogg`, `.m4a`, `.aac`, `.opus`, `.flac`). Dub takes mix over the track; unrecorded lines just play the track.
+- **Text is optional** — a line with only `start` and `end` is valid. Players listen to the original line and record over it; the premiere subtitles show `♪ ♪` for lines without text.
 
 Auto talk-part detection uses `ffmpeg`. The Docker image already includes it; for local runs install ffmpeg or set `FFMPEG_PATH` (see `.env.example`).
 
@@ -270,12 +268,12 @@ Prefer flags or scripts? Pass the video and options directly:
 npm run pack -- path/to/video.mp4
 ```
 
-It runs outside the server (the Pi and the Docker image do not need it). It uses `ffmpeg`/`ffprobe`, **Deepgram** (cloud) or **WhisperX** (local, on your GPU) for speech-to-text with speaker separation, and optionally an **OpenAI-compatible chat model** — cloud or a local **Ollama** model — for the smart parts. Add `--local` to keep everything on your own computer:
+It runs outside the server (the Pi and the Docker image do not need it). It uses `ffmpeg`/`ffprobe`, **Deepgram** (cloud) or **WhisperX** (local, on your GPU) for speech-to-text, and optionally an **OpenAI-compatible chat model** — cloud or a local **Ollama** model — for the smart parts. Add `--local` to keep everything on your own computer:
 
 1. **Reads the audio** with ffmpeg (mono 16 kHz: small MP3 for Deepgram, lossless WAV for WhisperX).
-2. **Transcribes and separates speakers** with Deepgram, or locally with WhisperX (word-level timings + pyannote speaker labels).
+2. **Transcribes** with Deepgram, or locally with WhisperX (word-level timings).
 3. **Picks the best part** — if the video is longer than 2:30 (or you pass `--cut`), the AI picks the most entertaining self-contained exchange of about 90 seconds. Cut it yourself with `--start` / `--end`. Without an LLM it keeps the busiest speech window.
-4. **Writes the script** — natural subtitle lines (one speaker per line, at most 40 lines and 8 characters) with word-accurate timings, plus an AI title, tagline, emoji, character names/emojis/colours and cleaned subtitles. Without an LLM it uses the filename and "Speaker 1/2…".
+4. **Writes the script** — natural timed lines (at most 40 lines) with word-accurate timings, plus an AI title, tagline, emoji and cleaned subtitles. Without an LLM it uses the filename for the title and the transcript for the lines.
 5. **Makes the video game-ready** — H.264 MP4 (max 1280×720, even dimensions, `faststart`) with AAC stereo audio normalised to −16 LUFS, at most 2:30 long and under 120 MB. The original voices and background stay in the clip audio, so unrecorded lines keep the original sound at the premiere.
 6. **Packs it** into:
 
@@ -309,7 +307,7 @@ npm run pack -- video.mp4 --local --clips clips
 npm run pack -- --check
 ```
 
-Run `npm run pack -- --help` for all options (`--wizard` / `-w`, `--local`, `--stt`, `--whisper-model`, `--diarize`, `--no-diarize`, `--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`, `--check`). The wizard and the flags call the same packer and produce the same files.
+Run `npm run pack -- --help` for all options (`--wizard` / `-w`, `--local`, `--stt`, `--whisper-model`, `--out`, `--clips`, `--name`, `--start`, `--end`, `--cut`, `--length`, `--lang`, `--model`, `--no-llm`, `--check`). The wizard and the flags call the same packer and produce the same files.
 
 **Setup (cloud):**
 - Install `ffmpeg` (it includes `ffprobe`), or set `FFMPEG_PATH` / `FFPROBE_PATH`.
@@ -318,7 +316,7 @@ Run `npm run pack -- --help` for all options (`--wizard` / `-w`, `--local`, `--s
 
 ### Local AI (`--local`, for an RTX 3050 / 8 GB GPU)
 
-With `--local` no audio or text leaves your computer: WhisperX does speech-to-text and speaker separation on your GPU, and Ollama runs the chat model.
+With `--local` no audio or text leaves your computer: WhisperX does speech-to-text on your GPU, and Ollama runs the chat model.
 
 **1. Ollama (the chat model)**
 - Install Ollama from <https://ollama.com/download> (Windows, macOS or Linux).
@@ -339,16 +337,11 @@ With `--local` no audio or text leaves your computer: WhisperX does speech-to-te
 - The default model is `medium` (good speed on 8 GB). For better accuracy use `--whisper-model large-v3` — it needs about 8 GB VRAM; if CUDA runs out of memory use `medium` or `small` (or set `WHISPERX_COMPUTE_TYPE=int8_float16`). The first run downloads the model.
 - Optional: `WHISPERX_DEVICE=cuda` or `cpu` and `WHISPERX_COMPUTE_TYPE=float16` override the automatic choice.
 
-**3. Speaker separation (pyannote, optional but recommended)**
-- On Hugging Face accept the terms for both `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`.
-- Create a read token (<https://huggingface.co/settings/tokens>) and set `HF_TOKEN=...` in `.env` or your shell. The packer passes it to WhisperX to turn on `--diarize`.
-- Without `HF_TOKEN` (or with `--no-diarize`) WhisperX still transcribes with timings, but all lines go to one character. If diarization fails during a run, the packer retries once without it and prints a warning.
-
-**4. Check your setup**
+**3. Check your setup**
 ```bash
 npm run pack -- --check
 ```
-This shows ffmpeg, Deepgram, WhisperX, the HF token and the LLM endpoint, and lists whether your Ollama model is installed.
+This shows ffmpeg, Deepgram, WhisperX and the LLM endpoint, and lists whether your Ollama model is installed.
 
 **Notes**
 - `--local` turns on WhisperX + Ollama unless you set `--stt`, `PACK_LLM_URL` or `--no-llm`. Without `--local`, a Deepgram key picks Deepgram; with no key the packer tries local WhisperX automatically.
@@ -373,7 +366,7 @@ This shows ffmpeg, Deepgram, WhisperX, the HF token and the LLM endpoint, and li
 │   └── *.mp4/*.json    Your video clips and their scripts (empty by default)
 ├── tools/
 │   ├── pack-clip.mjs   Clip Packer CLI: ffmpeg + Deepgram/WhisperX + optional LLM (cloud/Ollama) → clip package (MP4 + JSON + zip)
-│   └── pack-lib.mjs    Pure helpers for the packer (line timing, speaker limits, cut choice, ZIP writer)
+│   └── pack-lib.mjs    Pure helpers for the packer (line timing, line limits, cut choice, ZIP writer)
 ├── src/
 │   ├── pages/          Home, Room (join gate + phase router), Maker (Clip Maker / script editor)
 │   ├── components/     Lobby, Recorder, LineGuide (waveform + pitch canvas), GreenRoom, Premiere,
@@ -398,12 +391,12 @@ This shows ffmpeg, Deepgram, WhisperX, the HF token and the LLM endpoint, and li
 ### How it works
 
 - **Stack:** Node 22, Express 5, Socket.IO 4, React 19, Vite 8, TypeScript 5.9. Plain ESM JavaScript on the server; hand-written CSS with theme tokens (all colours come from CSS custom properties, one set per theme); self-hosted fonts (Anton + Inter via `@fontsource`). No native dependencies.
-- **Rooms are server-authoritative and in-memory.** The server owns phases, casting, takes metadata, timers, votes and results, and broadcasts a serialized `room:state` snapshot to everyone in the room. Client clocks are mapped to the server clock (`serverNow`) so the premiere starts at the same moment on every screen.
-- **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score, live waveform/pitch/meter). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately at the server's pass start time. The original video audio is ducked under played takes, or a `.backing` track from `clips/` is scheduled through the same audio context.
+- **Rooms are server-authoritative and in-memory.** The server owns phases, takes metadata, timers, votes and results, and broadcasts a serialized `room:state` snapshot to everyone in the room. Client clocks are mapped to the server clock (`serverNow`) so the premiere starts at the same moment on every screen.
+- **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score, live waveform/pitch/meter). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately from the cut start time. The original video audio is ducked under played takes, or a `.backing` track from `clips/` is scheduled through the same audio context.
 - **Talk-part detection:** `server/speech.js` asks ffmpeg for 16 kHz mono PCM of the clip, passes it through a 250–3400 Hz band-pass, measures energy in 20 ms frames, and uses an adaptive noise floor / peak with hysteresis, short-gap merging and padding to find speech segments. It is a small heuristic (no ML models) meant for a Raspberry Pi; results are cached per file and one ffmpeg job runs at a time.
 - **Video clips:** the stage is a plain `<video>` element. Folder clips are served from `/clips/<file>` with range requests; the recording screen decodes the clip's own audio track with `decodeAudioData` (cached per clip) and analyses each line into loudness peaks and a pitch contour (`src/lib/guide.ts`) for the `LineGuide` canvas. *🎧 Listen & record* plays the original line with the video unmuted, then mutes it and opens the mic on cue; *🎙 Record silently* records over the silent guide.
 - **Discord:** `server/discord.js` handles OAuth2 (`identify guilds guilds.members.read`), resolves the guild nickname/avatar, and stores a signed HttpOnly cookie. Socket.IO verifies that cookie on connect; logged-in players always use the Discord server name/avatar in rooms and claim their reserved seat by Discord id. `server/bot.js` (discord.js) handles `/dub` and calls `POST /api/discord/room` with `x-bot-token`.
-- **Reconnection:** the browser keeps `{code, playerId, token}` in `sessionStorage`. On reconnect it rejoins with the token and keeps its seat, cast and takes. Opening the same seat in a second tab replaces the first tab.
+- **Reconnection:** the browser keeps `{code, playerId, token}` in `sessionStorage`. On reconnect it rejoins with the token and keeps its seat and takes. Opening the same seat in a second tab replaces the first tab.
 - **Persistence:** only the community clip library is persisted (`DATA_DIR/clips.json` + `DATA_DIR/uploads/`). Rooms and takes are intentionally ephemeral.
 
 ---
@@ -414,7 +407,7 @@ This shows ffmpeg, Deepgram, WhisperX, the HF token and the LLM endpoint, and li
 npm test          # server + game flow, clips folder + library API, talk detection, Clip Packer
 ```
 
-`npm test` spawns real server processes on free ports with temporary data folders and a temporary `clips/` folder (two fixture videos), and drives them with `socket.io-client`: it plays a complete two-player round (auto-cast, manual Versus cast, take upload/star/delete, Reaction Duel, two premiere passes, voting, tie results, Dub Score with the starred take, next round), an In Turns round (turn gating, retake limits) and a solo run, plus the clips folder scan/script-save API, the community clip lifecycle and permission checks, and `tests/speech.test.mjs` checks the talk-part detector on synthetic speech bursts (and with real ffmpeg when it is installed).
+`npm test` spawns real server processes on free ports with temporary data folders and a temporary `clips/` folder (two fixture videos), and drives them with `socket.io-client`: it plays a complete two-player round (free-for-all take upload on any line, global starring, delete promotion, Reaction Duel, single premiere, voting, tie results, Dub Score, next round), an In Turns round (turn gating, retake limits, early finish) and a solo run, plus a late joiner spectator, the clips folder scan/script-save API, the community clip lifecycle and permission checks, and `tests/speech.test.mjs` checks the talk-part detector on synthetic speech bursts (and with real ffmpeg when it is installed).
 
 Optional browser test (not required for CI, needs a local Chrome/Chromium):
 
@@ -432,7 +425,7 @@ It launches headless Chrome with a fake microphone, has two players join via an 
 - **No accounts, no analytics, no third-party requests** — unless you choose to log in with Discord. Your stage name, emoji, colour, chosen theme, reduced-motion setting and mic preferences live in `localStorage`; your seat token lives in `sessionStorage`.
 - **Optional Discord login:** when enabled and used, Discord receives the OAuth request; this server stores your Discord id, username, display name, guild nickname and avatar URL in a signed HttpOnly cookie. Avatars are loaded from `cdn.discordapp.com` (only URLs on that host are accepted); the server never talks to Discord except for the OAuth token/profile exchange and for the optional bot connection. Log out to delete the cookie from your browser.
 - **Uploaded videos and community clips are public** on your server (served from `/uploads/…`) and can be listed by anyone using the same server. Clip deletion requires the creator token stored in the creator's browser.
-- **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 8 characters and 40 lines per custom clip, 500 custom clips.
+- **Limits:** 120 MB per video, 2:30 per clip, 4 MB per take, 120 MB of takes per room, 8 players per party, 40 lines per custom clip, 500 custom clips.
 - **Single instance only.** Rooms live in one process's memory, so do not run multiple replicas behind a load balancer without sticky sessions / shared state. One Node process comfortably hosts many parties at once.
 - **Takes are not persisted** — they are dropped when a round ends, the room closes, or the server restarts. Community clips and uploads survive restarts because they live in `DATA_DIR`.
 - **Clip Packer CLI is opt-in:** it only runs when you start it yourself with `npm run pack`. In cloud mode it sends the clip audio to Deepgram and (if an LLM key is set) the transcript to your configured chat provider. With `--local` it uses WhisperX and Ollama on your own computer. The server never calls either service.

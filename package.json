@@ -2,7 +2,7 @@
   "name": "dub-party",
   "version": "1.0.0",
   "private": true,
-  "description": "Dub Party — the free, open-source browser party dubbing game. Mute the clip, cast your friends, record blind, watch the premiere.",
+  "description": "Dub Party — the free, open-source browser party dubbing game. Mute the clip, grab the mic, record blind, watch the premiere.",
   "license": "MIT",
   "homepage": "https://github.com/ttsimonerd/FOSS-Dub-Party#readme",
   "repository": {

@@ -12,9 +12,7 @@ import {
   cutFromIndices,
   joinTokens,
   limitLines,
-  limitSpeakers,
   linesFromWords,
-  renumberSpeakers,
   slugify,
   titleFromFilename,
   toTimedLines,
@@ -27,18 +25,18 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'pack-clip.mjs');
 
 const sampleWords = [
-  { word: 'Hey', start: 0.3, end: 0.6, speaker: 0 },
-  { word: 'what', start: 0.6, end: 0.9, speaker: 0 },
-  { word: 'is', start: 0.9, end: 1.1, speaker: 0 },
-  { word: 'that?', start: 1.1, end: 1.5, speaker: 0 },
-  { word: 'That', start: 1.9, end: 2.2, speaker: 1 },
-  { word: 'is', start: 2.2, end: 2.4, speaker: 1 },
-  { word: 'my', start: 2.4, end: 2.6, speaker: 1 },
-  { word: 'sandwich.', start: 2.6, end: 3.2, speaker: 1 },
-  { word: 'Give', start: 4.0, end: 4.3, speaker: 0 },
-  { word: 'it', start: 4.3, end: 4.5, speaker: 0 },
-  { word: 'back!', start: 4.5, end: 5.0, speaker: 0 },
-  { word: 'Never!', start: 5.6, end: 6.2, speaker: 1 },
+  { word: 'Hey', start: 0.3, end: 0.6 },
+  { word: 'what', start: 0.6, end: 0.9 },
+  { word: 'is', start: 0.9, end: 1.1 },
+  { word: 'that?', start: 1.1, end: 1.5 },
+  { word: 'That', start: 1.9, end: 2.2 },
+  { word: 'is', start: 2.2, end: 2.4 },
+  { word: 'my', start: 2.4, end: 2.6 },
+  { word: 'sandwich.', start: 2.6, end: 3.2 },
+  { word: 'Give', start: 4.0, end: 4.3 },
+  { word: 'it', start: 4.3, end: 4.5 },
+  { word: 'back!', start: 4.5, end: 5.0 },
+  { word: 'Never!', start: 5.6, end: 6.2 },
 ];
 
 function deepgramReply() {
@@ -55,7 +53,6 @@ function deepgramReply() {
                 start: w.start,
                 end: w.end,
                 confidence: 0.99,
-                speaker: w.speaker,
               })),
             },
           ],
@@ -124,29 +121,29 @@ test('joinTokens fixes punctuation spacing', () => {
   assert.equal(joinTokens([{ text: '(' }, { text: 'really?' }, { text: ')' }]), '(really?)');
 });
 
-test('linesFromWords splits on speakers, pauses, sentences and long runs', () => {
+test('linesFromWords splits on pauses, sentences and long runs', () => {
   const lines = linesFromWords(sampleWords);
   assert.deepEqual(
     lines.map((l) => l.text),
     ['Hey what is that?', 'That is my sandwich.', 'Give it back!', 'Never!'],
   );
-  assert.deepEqual(lines.map((l) => l.speaker), [0, 1, 0, 1]);
+  for (const l of lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start', 'text']);
 
-  // A sentence end followed by a short pause starts a new line for the same speaker.
+  // A sentence end followed by a short pause starts a new line.
   const sentenceSplit = linesFromWords([
-    { word: 'Hello', start: 0, end: 0.4, speaker: 0 },
-    { word: 'there', start: 0.4, end: 0.8, speaker: 0 },
-    { word: 'friend.', start: 0.8, end: 1.2, speaker: 0 },
-    { word: 'How', start: 1.5, end: 1.7, speaker: 0 },
-    { word: 'are', start: 1.7, end: 1.9, speaker: 0 },
-    { word: 'you?', start: 1.9, end: 2.2, speaker: 0 },
+    { word: 'Hello', start: 0, end: 0.4 },
+    { word: 'there', start: 0.4, end: 0.8 },
+    { word: 'friend.', start: 0.8, end: 1.2 },
+    { word: 'How', start: 1.5, end: 1.7 },
+    { word: 'are', start: 1.7, end: 1.9 },
+    { word: 'you?', start: 1.9, end: 2.2 },
   ]);
   assert.deepEqual(sentenceSplit.map((l) => l.text), ['Hello there friend.', 'How are you?']);
 
   // Long continuous speech is split into radio-friendly lines.
   const many = [];
   for (let i = 0; i < 30; i++) {
-    many.push({ word: `word${i}`, start: i * 0.3, end: i * 0.3 + 0.28, speaker: 0 });
+    many.push({ word: `word${i}`, start: i * 0.3, end: i * 0.3 + 0.28 });
   }
   const long = linesFromWords(many);
   assert.ok(long.length >= 2, 'expected several lines');
@@ -162,17 +159,17 @@ test('wordsFromDeepgram reads channel words and falls back to utterances', () =>
     results: {
       channels: [{ alternatives: [{ transcript: '' }] }],
       utterances: [
-        { start: 1, end: 2, speaker: 1, transcript: 'Two words' },
-        { start: 3, end: 4, speaker: 0, transcript: 'One!' },
+        { start: 1, end: 2, transcript: 'Two words' },
+        { start: 3, end: 4, transcript: 'One!' },
       ],
     },
   });
   assert.equal(onlyUtterances.length, 3);
-  assert.equal(onlyUtterances[0].speaker, 1);
+  assert.equal('speaker' in onlyUtterances[0], false);
   assert.equal(wordsFromDeepgram({ results: {} }).length, 0);
 });
 
-test('wordsFromWhisperX reads local WhisperX words and maps speaker labels', () => {
+test('wordsFromWhisperX reads local WhisperX words and ignores speaker labels', () => {
   const wx = {
     segments: [
       {
@@ -206,18 +203,17 @@ test('wordsFromWhisperX reads local WhisperX words and maps speaker labels', () 
   };
   const words = wordsFromWhisperX(wx);
   assert.equal(words.length, 9);
-  assert.deepEqual(words.slice(0, 4).map((w) => w.speaker), [0, 0, 0, 0]);
-  assert.deepEqual(words.slice(4, 8).map((w) => w.speaker), [1, 1, 1, 1]);
+  assert.equal(words.every((w) => !('speaker' in w)), true, 'speaker labels are ignored');
   assert.equal(words[0].text, 'Hey');
-  assert.equal(words[8].speaker, 0);
+  assert.equal(words[8].text, 'One more!');
   const lines = linesFromWords(words);
   assert.deepEqual(lines.map((l) => l.text), ['Hey what is that?', 'That is my sandwich.', 'One more!']);
-  assert.deepEqual(lines.map((l) => l.speaker), [0, 1, 0]);
+  assert.equal(lines.every((l) => !('speaker' in l)), true);
 
   const noSpeakers = wordsFromWhisperX({ segments: [{ start: 0, end: 1.2, text: 'Just one voice' }] });
   assert.equal(noSpeakers.length, 1);
   assert.equal(noSpeakers[0].text, 'Just one voice');
-  assert.equal(noSpeakers[0].speaker, 0);
+  assert.deepEqual(Object.keys(noSpeakers[0]).sort(), ['end', 'start', 'text']);
   assert.deepEqual(wordsFromWhisperX({}), []);
 });
 
@@ -225,7 +221,7 @@ test('resolveConfig picks local AI with --local and respects env overrides', () 
   const local = resolveConfig(parseArgs(['video.mp4', '--local']), {});
   assert.equal(local.stt, 'whisperx');
   assert.equal(local.whisperx.model, 'medium');
-  assert.equal(local.whisperx.diarize, false);
+  assert.equal('diarize' in local.whisperx, false);
   assert.equal(local.llm.url, 'http://127.0.0.1:11434/v1/chat/completions');
   assert.equal(local.llm.model, 'qwen2.5:7b');
   assert.equal(local.llm.key, '');
@@ -245,17 +241,14 @@ test('resolveConfig picks local AI with --local and respects env overrides', () 
   assert.equal(autoLocal.stt, 'whisperx');
   assert.equal(autoLocal.llm, null);
 
-  const hf = resolveConfig(parseArgs(['video.mp4', '--local']), { HF_TOKEN: 'hf_x' });
-  assert.equal(hf.whisperx.diarize, true);
-
-  const mixed = resolveConfig(parseArgs(['video.mp4', '--local', '--no-diarize', '--whisper-model', 'large-v3']), {
+  const mixed = resolveConfig(parseArgs(['video.mp4', '--local', '--whisper-model', 'large-v3']), {
     HF_TOKEN: 'hf_x',
     PACK_LLM_URL: 'http://localhost:11434/v1/chat/completions',
     PACK_LLM_MODEL: 'llama3.1:8b',
   });
   assert.equal(mixed.stt, 'whisperx');
   assert.equal(mixed.whisperx.model, 'large-v3');
-  assert.equal(mixed.whisperx.diarize, false);
+  assert.equal('diarize' in mixed.whisperx, false);
   assert.equal(mixed.llm.url, 'http://localhost:11434/v1/chat/completions');
   assert.equal(mixed.llm.model, 'llama3.1:8b');
   assert.equal(mixed.llm.local, true);
@@ -289,9 +282,9 @@ test('findVideoChoices lists video files in a folder', (t) => {
 
 test('toTimedLines shifts to the cut, pads, removes overlaps and drops lines outside', () => {
   const lines = [
-    { speaker: 0, start: 1, end: 2, text: 'one' },
-    { speaker: 1, start: 2.05, end: 3, text: 'two' },
-    { speaker: 0, start: 8, end: 9, text: 'outside' },
+    { start: 1, end: 2, text: 'one' },
+    { start: 2.05, end: 3, text: 'two' },
+    { start: 8, end: 9, text: 'outside' },
   ];
   const out = toTimedLines(lines, 0.8, 5);
   assert.equal(out.length, 2);
@@ -305,7 +298,7 @@ test('toTimedLines shifts to the cut, pads, removes overlaps and drops lines out
 test('limitLines merges neighbours down to 40 lines', () => {
   const lines = [];
   for (let i = 0; i < 45; i++) {
-    lines.push({ speaker: i % 2, start: i * 2, end: i * 2 + 1.5, text: `Line number ${i}.` });
+    lines.push({ start: i * 2, end: i * 2 + 1.5, text: `Line number ${i}.` });
   }
   const out = limitLines(lines, 40);
   assert.equal(out.length, 40);
@@ -316,39 +309,19 @@ test('limitLines merges neighbours down to 40 lines', () => {
   assert.ok(out.every((l) => l.text.length <= 180));
 });
 
-test('limitSpeakers keeps the 8 biggest talkers and renumbers them', () => {
-  const lines = [];
-  for (let s = 0; s < 10; s++) {
-    // Speakers 0 and 1 talk the longest; 8 is tiny.
-    const dur = s < 2 ? 5 : s === 9 ? 0.4 : 2;
-    lines.push({ speaker: s, start: s * 10, end: s * 10 + dur, text: `Speaker ${s} talks.` });
-  }
-  const out = limitSpeakers(lines, 8);
-  const keptOriginal = new Set([0, 1, 9]); // 9 gets dropped (only 8 kept), 3..8 are bigger
-  assert.ok(!out.some((l, i) => i < 8 && [2, 3, 4, 5, 6].includes(i) && l.speaker === 9), 'dropped speaker gone');
-  // Renumbering starts at 1 in order of first appearance.
-  assert.deepEqual(out.slice(0, 3).map((l) => l.speaker), [1, 2, 3]);
-  // Every line from the dropped speakers still has a valid kept speaker.
-  assert.ok(out.every((l) => l.speaker >= 1 && l.speaker <= 8));
-  assert.ok(keptOriginal.size === 3);
-
-  const { speakerCount } = renumberSpeakers(out);
-  assert.equal(speakerCount, 8);
-});
-
 test('chooseCutFallback picks the densest speech window under the limit', () => {
   const lines = [];
   // Quiet intro 0-20s, three lines only.
-  lines.push({ speaker: 0, start: 2, end: 4, text: 'Intro one.' });
-  lines.push({ speaker: 0, start: 8, end: 10, text: 'Intro two.' });
-  lines.push({ speaker: 0, start: 15, end: 17, text: 'Intro three.' });
-  // Dense funny exchange 100-165s.
+  lines.push({ start: 2, end: 4, text: 'Intro one.' });
+  lines.push({ start: 8, end: 10, text: 'Intro two.' });
+  lines.push({ start: 15, end: 17, text: 'Intro three.' });
+  // Dense funny block 100-165s.
   for (let i = 0; i < 20; i++) {
-    lines.push({ speaker: i % 2, start: 100 + i * 3.2, end: 100 + i * 3.2 + 2.6, text: `Joke line number ${i} is here.` });
+    lines.push({ start: 100 + i * 3.2, end: 100 + i * 3.2 + 2.6, text: `Joke line number ${i} is here.` });
   }
   // Sparse ending.
-  lines.push({ speaker: 0, start: 250, end: 252, text: 'Bye.' });
-  lines.push({ speaker: 0, start: 270, end: 272, text: 'Later.' });
+  lines.push({ start: 250, end: 252, text: 'Bye.' });
+  lines.push({ start: 270, end: 272, text: 'Later.' });
 
   const cut = chooseCutFallback(lines, 300, 60);
   assert.ok(cut.start >= 95 && cut.start <= 108, `start ${cut.start}`);
@@ -358,7 +331,7 @@ test('chooseCutFallback picks the densest speech window under the limit', () => 
 
 test('cutFromIndices validates AI-picked windows', () => {
   const lines = [];
-  for (let i = 0; i < 20; i++) lines.push({ speaker: 0, start: i * 8, end: i * 8 + 6, text: `Line ${i}.` });
+  for (let i = 0; i < 20; i++) lines.push({ start: i * 8, end: i * 8 + 6, text: `Line ${i}.` });
   const ok = cutFromIndices(lines, 2, 5, 400, 150);
   assert.ok(ok);
   assert.equal(ok.start, 15.65);
@@ -402,14 +375,14 @@ test('parseArgs validates options', () => {
   const wizard = parseArgs(['--wizard']);
   assert.equal(wizard.wizard, true);
   assert.equal(parseArgs(['-w']).wizard, true);
-  const local = parseArgs(['video.mp4', '--local', '--stt', 'WHISPERX', '--whisper-model', 'large-v3', '--no-diarize', '--check']);
+  const local = parseArgs(['video.mp4', '--local', '--stt', 'WHISPERX', '--whisper-model', 'large-v3', '--check']);
   assert.equal(local.local, true);
   assert.equal(local.stt, 'whisperx');
   assert.equal(local.whisperModel, 'large-v3');
-  assert.equal(local.noDiarize, true);
   assert.equal(local.check, true);
   assert.throws(() => parseArgs(['video.mp4', '--stt', 'cloud']), /--stt/);
-  assert.throws(() => parseArgs(['video.mp4', '--diarize', '--no-diarize']), /either --diarize or --no-diarize/);
+  assert.throws(() => parseArgs(['video.mp4', '--diarize']), /Unknown option/);
+  assert.throws(() => parseArgs(['video.mp4', '--no-diarize']), /Unknown option/);
   assert.throws(() => parseArgs(['video.mp4', '--length', '5']), /--length/);
   assert.throws(() => parseArgs(['video.mp4', '--start', '10', '--end', '5']), /--end/);
   assert.throws(() => parseArgs(['video.mp4', '--bogus']), /Unknown option/);
@@ -446,7 +419,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   );
   assert.equal(gen.status, 0, `ffmpeg fixture failed: ${gen.stderr}`);
 
-  // Fake AI servers: Deepgram returns fixed diarized words; the LLM answers both prompts.
+  // Fake AI servers: Deepgram returns fixed words; the LLM answers both prompts.
   const requests = { listen: 0, chat: 0, auth: '', query: '', chatBodies: [] };
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -474,10 +447,6 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
             title: 'Sandwich Standoff',
             tagline: 'One sandwich, two suspects',
             emoji: '🥪',
-            characters: [
-              { speaker: 1, name: 'Gina', emoji: '😤', color: '#ffd23f' },
-              { speaker: 2, name: 'Gus', emoji: '😎', color: '#35d4f0' },
-            ],
             lines: [
               { i: 0, text: 'Give it back!' },
               { i: 1, text: 'Never!' },
@@ -520,7 +489,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
 
   assert.equal(requests.listen, 1);
   assert.equal(requests.auth, 'Token test-deepgram-key');
-  assert.match(requests.query, /diarize=true/);
+  assert.doesNotMatch(requests.query, /diarize/);
   assert.match(requests.query, /model=nova-3/);
   assert.equal(requests.chat, 2);
   assert.equal(requests.chatBodies[0].model, 'test-model');
@@ -560,13 +529,10 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   assert.equal(script.tagline, 'One sandwich, two suspects');
   assert.equal(script.emoji, '🥪');
   assert.ok(Math.abs(script.duration - mediaDuration) < 0.05);
-  assert.deepEqual(script.characters, [
-    { id: 'c1', name: 'Gina', emoji: '😤', color: '#ffd23f' },
-    { id: 'c2', name: 'Gus', emoji: '😎', color: '#35d4f0' },
-  ]);
+  assert.equal('characters' in script, false);
   assert.equal(script.lines.length, 2);
   assert.deepEqual(script.lines.map((l) => l.text), ['Give it back!', 'Never!']);
-  assert.deepEqual(script.lines.map((l) => l.characterId), ['c1', 'c2']);
+  for (const l of script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start', 'text']);
   // Shifted to the cut start (~0.35 s for "Give it back!").
   assert.ok(script.lines[0].start >= 0.2 && script.lines[0].start <= 0.5, `first start ${script.lines[0].start}`);
   assert.ok(script.lines[0].end > 1.2 && script.lines[0].end < 1.7);
@@ -574,12 +540,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   assert.ok(script.lines[1].end <= script.duration);
   // Limits used by the server.
   assert.ok(script.title.length <= 60 && script.tagline.length <= 90);
-  assert.ok(script.characters.length >= 1 && script.characters.length <= 8);
   assert.ok(script.lines.length >= 1 && script.lines.length <= 40);
-  for (const c of script.characters) {
-    assert.match(c.color, /^#[0-9a-f]{6}$/);
-    assert.ok(c.name.length <= 24);
-  }
   for (const l of script.lines) {
     assert.ok(l.text.length <= 180);
     assert.ok(l.start >= 0 && l.end <= script.duration && l.start < l.end);
@@ -591,7 +552,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   assert.deepEqual(entries[0].data, fs.readFileSync(videoPath));
   assert.deepEqual(JSON.parse(entries[1].data.toString('utf8')), script);
 
-  // --- Run 2: --no-llm with a manual cut does no AI chat calls and uses fallback names.
+  // --- Run 2: --no-llm with a manual cut does no AI chat calls and uses fallback metadata.
   const before = requests.chat;
   const out2 = path.join(work, 'packed2');
   const run2 = await runCli([input, '--out', out2, '--start', '1', '--end', '6', '--no-llm', '--name', 'manual-pack'], env);
@@ -601,7 +562,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   const script2 = JSON.parse(fs.readFileSync(path.join(out2, 'manual-pack', 'manual-pack.json'), 'utf8'));
   assert.equal(script2.title, 'Sandwich Standoff'); // filename prettified fallback
   assert.equal(script2.emoji, '🎬');
-  assert.deepEqual(script2.characters.map((c) => c.name), ['Speaker 1', 'Speaker 2']);
+  assert.equal('characters' in script2, false);
   assert.equal(script2.lines.length, 4); // lines 0.3-1.5, 1.9-3.2, 4.0-5.0 and 5.6-6.2 touch the 1..6 cut
   assert.ok(script2.duration > 4.5 && script2.duration < 5.5, `duration ${script2.duration}`);
   assert.ok(script2.lines[0].start < 0.1, 'first line starts right at the manual cut');
@@ -722,10 +683,6 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
               title: 'Local Sandwich',
               tagline: 'No cloud was harmed',
               emoji: '🏠',
-              characters: [
-                { speaker: 1, name: 'Gina', emoji: '😤', color: '#ffd23f' },
-                { speaker: 2, name: 'Gus', emoji: '😎', color: '#35d4f0' },
-              ],
               lines: [
                 { i: 0, text: 'Give it back!' },
                 { i: 1, text: 'Never!' },
@@ -761,7 +718,7 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
     WHISPERX_PATH: fakeWhisperx,
     WHISPERX_DEVICE: '',
     WHISPERX_COMPUTE_TYPE: '',
-    HF_TOKEN: 'hf_test_token',
+    HF_TOKEN: '',
     FFMPEG_PATH: ffmpeg,
     FFPROBE_PATH: ffprobe,
   };
@@ -778,9 +735,9 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
 
   assert.equal(requests.listen, 0, 'local mode must not call Deepgram');
   const argsInfo = JSON.parse(fs.readFileSync(argsFile, 'utf8'));
-  assert.equal(argsInfo.hfToken, 'hf_test_token');
+  assert.equal(argsInfo.hfToken, '');
   assert.ok(argsInfo.args[0].endsWith('audio.wav'), `whisperx should get a WAV file, got ${argsInfo.args[0]}`);
-  assert.ok(argsInfo.args.includes('--diarize'), 'HF_TOKEN should turn on speaker separation');
+  assert.ok(!argsInfo.args.includes('--diarize'), 'WhisperX runs without speaker separation');
   assert.equal(argsInfo.args[argsInfo.args.indexOf('--model') + 1], 'small');
   assert.equal(argsInfo.args[argsInfo.args.indexOf('--language') + 1], 'en');
   assert.equal(argsInfo.args[argsInfo.args.indexOf('--output_format') + 1], 'json');
@@ -798,9 +755,9 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   const script = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
   assert.equal(script.title, 'Local Sandwich');
   assert.equal(script.emoji, '🏠');
-  assert.deepEqual(script.characters.map((c) => c.name), ['Gina', 'Gus']);
+  assert.equal('characters' in script, false);
   assert.deepEqual(script.lines.map((l) => l.text), ['Give it back!', 'Never!']);
-  assert.deepEqual(script.lines.map((l) => l.characterId), ['c1', 'c2']);
+  for (const l of script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start', 'text']);
   assert.ok(script.lines[0].start >= 0.2 && script.lines[0].start <= 0.5);
   assert.ok(script.duration > 2.7 && script.duration < 3.4, `duration ${script.duration}`);
 
@@ -808,22 +765,25 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   const check = await runCli(['--local', '--check'], env);
   assert.equal(check.status, 0, `check failed:\n${check.stdout}\n${check.stderr}`);
   assert.match(check.stdout, /WhisperX: found/);
-  assert.match(check.stdout, /HF_TOKEN set/);
+  assert.doesNotMatch(check.stdout, /HF_TOKEN|Speaker separation/);
   assert.match(check.stdout, /Local LLM is reachable and "qwen2\.5:7b" is installed/);
   assert.match(check.stdout, /Transcription backend: whisperx/);
 
-  // --no-diarize passes no --diarize flag to WhisperX.
+  // --no-llm with a manual cut still runs WhisperX without speaker separation.
   fs.rmSync(argsFile, { force: true });
-  const out2 = path.join(work, 'packed-nodiar');
+  const out2 = path.join(work, 'packed-nollm');
   const run2 = await runCli(
-    [input, '--local', '--start', '1', '--end', '6', '--no-llm', '--no-diarize', '--out', out2],
+    [input, '--local', '--start', '1', '--end', '6', '--no-llm', '--out', out2],
     env,
   );
   assert.equal(run2.status, 0, `CLI failed:\n${run2.stdout}\n${run2.stderr}`);
   const args2 = JSON.parse(fs.readFileSync(argsFile, 'utf8')).args;
   assert.ok(!args2.includes('--diarize'));
-  assert.match(run2.stdout, /Speaker separation is off/);
+  assert.doesNotMatch(run2.stdout, /Speaker separation/);
   assert.equal(requests.chat, 2, '--no-llm must not call the LLM');
+  const script2 = JSON.parse(fs.readFileSync(path.join(out2, 'local-scene', 'local-scene.json'), 'utf8'));
+  assert.equal('characters' in script2, false);
+  assert.deepEqual(Object.keys(script2.lines[0]).sort(), ['end', 'start', 'text']);
 
   // Wizard mode: same result through step-by-step questions (piped answers).
   fs.rmSync(argsFile, { force: true });
@@ -857,14 +817,15 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   assert.deepEqual(requests.auth, [null, null]);
   const wizArgs = JSON.parse(fs.readFileSync(argsFile, 'utf8')).args;
   assert.equal(wizArgs[wizArgs.indexOf('--model') + 1], 'small');
-  assert.ok(wizArgs.includes('--diarize'));
+  assert.ok(!wizArgs.includes('--diarize'));
   assert.ok(fs.existsSync(path.join(wizardOut, 'local-sandwich', 'local-sandwich.mp4')));
   assert.ok(fs.existsSync(path.join(wizardOut, 'local-sandwich.zip')));
   assert.ok(fs.existsSync(path.join(wizardClips, 'local-sandwich.mp4')));
   assert.ok(fs.existsSync(path.join(wizardClips, 'local-sandwich.json')));
   const wizScript = JSON.parse(fs.readFileSync(path.join(wizardOut, 'local-sandwich', 'local-sandwich.json'), 'utf8'));
   assert.equal(wizScript.title, 'Local Sandwich');
-  assert.deepEqual(wizScript.characters.map((c) => c.name), ['Gina', 'Gus']);
+  assert.equal('characters' in wizScript, false);
+  assert.deepEqual(wizScript.lines.map((l) => l.text), ['Give it back!', 'Never!']);
   assert.ok(wizScript.duration > 2.7 && wizScript.duration < 3.4, `wizard duration ${wizScript.duration}`);
 
   // Wizard stops cleanly when the input ends early.

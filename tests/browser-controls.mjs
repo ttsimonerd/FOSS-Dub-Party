@@ -4,7 +4,7 @@
  *   npm run build && npm run test:browser
  *
  * Covers the controls that are easy to break with layout or focus changes:
- * dialog focus trap/restore, theme arrow keys, pointer + keyboard casting,
+ * dialog focus trap/restore, theme arrow keys, free-for-all lobby controls,
  * Clip Maker file drop, and public-room polling while the tab is hidden.
  */
 import fs from 'node:fs';
@@ -142,47 +142,25 @@ async function main() {
       await page.context().close();
     }
 
-    step('Host can cast a picked player with the mouse and with the keyboard');
+    step('Lobby has no casting controls and says anyone can record any line');
     {
-      const page = await newPage(browser, srv.base, PROFILE, { onError: trackErrors('cast') });
+      const page = await newPage(browser, srv.base, PROFILE, { onError: trackErrors('lobby') });
       await page.waitForSelector('.tile-host');
       await page.locator('.tile-host .btn-big').click();
       await page.waitForURL(/\/r\/[A-Z]{4}$/);
       await page.waitForSelector('.lobby');
-      const clearBtn = page.getByRole('button', { name: 'Clear', exact: true });
-      if (await clearBtn.count()) await clearBtn.click();
-      await page.waitForSelector('.player-chip');
-      await page.waitForFunction(() => document.querySelectorAll('.cast-chip').length === 0);
-
-      // Keyboard: pick with Enter, then activate the cast button with Enter.
-      await page.locator('.player-chip', { hasText: 'Ana' }).first().focus();
-      await page.keyboard.press('Enter');
-      await page.waitForSelector('.cast-pick');
+      await page.waitForSelector('.player-row');
       assert(
-        (await page.locator('.cast-pick').first().textContent()).includes('Cast Ana here'),
-        'cast button label is wrong',
+        (await page.locator('.cast-grid, .cast-card, .cast-chip, .cast-pick, .player-chip').count()) === 0,
+        'lobby still shows casting controls',
       );
-      const castButton = page.locator('.cast-card').nth(0).locator('.cast-pick');
-      await castButton.focus();
-      await page.keyboard.press('Enter');
-      await page.waitForFunction(() => document.querySelectorAll('.cast-chip').length === 1);
-      assert(
-        (await page.locator('.cast-card').nth(0).locator('.cast-chip').textContent()).includes('Ana'),
-        'keyboard cast did not place Ana in the first role',
-      );
-
-      // Clear, then mouse: pick the player and click the role card centre (the regression QA caught).
-      await page.getByRole('button', { name: 'Clear', exact: true }).click();
-      await page.waitForFunction(() => document.querySelectorAll('.cast-chip').length === 0);
-      await page.locator('.player-chip', { hasText: 'Ana' }).first().click();
-      await page.waitForSelector('.cast-pick');
-      await page.locator('.cast-card').nth(0).click();
-      await page.waitForFunction(() => document.querySelectorAll('.cast-chip').length === 1);
-      assert(
-        (await page.locator('.cast-card').nth(0).locator('.cast-chip').textContent()).includes('Ana'),
-        'mouse cast did not place Ana in the first role',
-      );
-      done('keyboard and mouse casting both work');
+      const text = await page.locator('.lobby').innerText();
+      assert(/anyone can record any line/i.test(text), 'lobby does not say that anyone can record any line');
+      await page.locator('.start-bar .btn-big').click();
+      await page.waitForSelector('.recorder');
+      assert((await page.locator('.line-tab').count()) > 0, 'recorder did not show any lines');
+      assert((await page.locator('.actor-row, .char-row').count()) === 0, 'recorder still shows character rows');
+      done('casting controls and character rows are gone');
       await page.context().close();
     }
 

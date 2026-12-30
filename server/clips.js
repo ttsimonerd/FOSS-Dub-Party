@@ -4,8 +4,6 @@ import crypto from 'node:crypto';
 
 const MAX_CUSTOM_CLIPS = 500;
 const MAX_LINES = 40;
-const MAX_CHARACTERS = 8;
-const MAX_NAME_LEN = 16;
 const VIDEO_EXT = /\.(mp4|webm|m4v)$/i;
 const BACKING_EXT = /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i;
 
@@ -13,8 +11,8 @@ const BACKING_EXT = /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i;
  * Clip library store.
  *
  * Folder clips: every video (mp4 / webm / m4v) inside CLIPS_DIR is picked up
- * automatically. Its script (title, characters, lines) lives next to it in a
- * JSON sidecar with the same base name, for example "my-scene.mp4" +
+ * automatically. Its script (title, lines) lives next to it in a JSON
+ * sidecar with the same base name, for example "my-scene.mp4" +
  * "my-scene.json". Sidecars are created/edited with the Clip Maker.
  *
  * Community clips: uploaded videos in <DATA_DIR>/uploads plus metadata in
@@ -79,8 +77,7 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
             emoji: norm.clip.emoji,
             tagline: norm.clip.tagline || '',
             duration: norm.clip.duration,
-            characters: norm.clip.characters.map(({ id, name, emoji, color }) => ({ id, name, emoji, color })),
-            lines: norm.clip.lines.map(({ characterId, text, start, end }) => ({ characterId, text, start, end })),
+            lines: norm.clip.lines.map(({ text, start, end }) => ({ text, start, end })),
           };
         }
       }
@@ -162,8 +159,7 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
       emoji: clip.emoji,
       tagline: clip.tagline || '',
       duration: clip.duration,
-      characters: clip.characters.map(({ id, name, emoji, color }) => ({ id, name, emoji, color })),
-      lines: clip.lines,
+      lines: clip.lines.map(({ text, start, end }) => ({ text, start, end })),
     };
     const target = path.join(folderDir, `${file.base}.json`);
     const tmp = `${target}.tmp`;
@@ -294,43 +290,24 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
   };
 }
 
-/** Validate and normalise a clip or script payload. Character ids are c1..cN unless valid ids are supplied. */
+/** Validate and normalise a clip or script payload. */
 function normalizeClipInput(input, { videoUrl, duration, id, builtin }) {
   const title = String(input?.title || '').trim().slice(0, 60);
   if (title.length < 1) return { error: 'Give your clip a title.' };
-
-  if (!Array.isArray(input?.characters) || input.characters.length < 1 || input.characters.length > MAX_CHARACTERS) {
-    return { error: `Add between 1 and ${MAX_CHARACTERS} characters.` };
-  }
-  const seenIds = new Set();
-  const characters = [];
-  for (const [i, raw] of input.characters.entries()) {
-    const supplied = safeId(String(raw?.id || '').slice(0, 24));
-    const charId = supplied && !seenIds.has(supplied) ? supplied : `c${i + 1}`;
-    seenIds.add(charId);
-    characters.push({
-      id: charId,
-      name: String(raw?.name || '').trim().slice(0, 24) || `Character ${i + 1}`,
-      emoji: sanitizeEmoji(raw?.emoji) || '🙂',
-      color: /^#[0-9a-f]{6}$/i.test(raw?.color || '') ? raw.color : '#ffd23f',
-    });
-  }
-  const charIds = new Set(characters.map((c) => c.id));
 
   if (!Array.isArray(input?.lines) || input.lines.length < 1 || input.lines.length > MAX_LINES) {
     return { error: `Add between 1 and ${MAX_LINES} lines.` };
   }
   const lines = [];
   for (const raw of input.lines) {
-    const characterId = charIds.has(raw?.characterId) ? raw.characterId : characters[0].id;
-    // Text is optional: actors can listen to the original line before recording.
+    // Text is optional: players can listen to the original line before recording.
     const text = String(raw?.text || '').trim().slice(0, 180);
     let start = Number(raw?.start);
     let end = Number(raw?.end);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     start = Math.max(0, Math.min(duration - 0.3, start));
     end = Math.max(start + 0.3, Math.min(duration, end));
-    lines.push({ characterId, text, start: round2(start), end: round2(end) });
+    lines.push({ text, start: round2(start), end: round2(end) });
   }
   if (lines.length < 1) return { error: 'Add at least one line with a start and end time.' };
   lines.sort((a, b) => a.start - b.start);
@@ -344,7 +321,6 @@ function normalizeClipInput(input, { videoUrl, duration, id, builtin }) {
       emoji: sanitizeEmoji(input?.emoji) || '🎬',
       videoUrl,
       duration: round2(duration),
-      characters,
       lines,
     },
   };
@@ -366,4 +342,3 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
-export { MAX_NAME_LEN };

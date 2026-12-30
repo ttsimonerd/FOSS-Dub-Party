@@ -1,12 +1,4 @@
-export type Character = {
-  id: string;
-  name: string;
-  emoji: string;
-  color: string;
-};
-
 export type Line = {
-  characterId: string;
   text: string;
   start: number;
   end: number;
@@ -23,7 +15,6 @@ export type Clip = {
   videoUrl?: string;
   /** Optional background track (clips folder: <name>.backing.mp3) played at the premiere. */
   backingUrl?: string;
-  characters: Character[];
   lines: Line[];
   createdAt?: number;
 };
@@ -52,7 +43,6 @@ export type Settings = {
 export type TakeMeta = {
   id: string;
   playerId: string;
-  characterId: string;
   lineIndex: number;
   score: number;
   durationMs: number;
@@ -61,24 +51,15 @@ export type TakeMeta = {
   createdAt: number;
 };
 
-export type Pass = {
-  index: number;
-  label: string;
-  contested: Record<string, string>;
-};
-
 export type PremiereState = {
-  passes: Pass[];
-  currentPass: number;
   premiereAt: number;
-  passEndsAt: number;
+  endsAt: number;
 };
 
 export type VotingState = {
   startedAt: number;
   endsAt: number;
   votedBest: string[];
-  vsVoted: Record<string, string[]>;
 };
 
 export type MiniState = {
@@ -87,15 +68,6 @@ export type MiniState = {
   goAt: number | null;
   taps: Record<string, number>;
   startedBy: string | null;
-};
-
-export type VsResult = {
-  a: string;
-  b: string;
-  votesA: number;
-  votesB: number;
-  winnerId: string | null;
-  tied: boolean;
 };
 
 export type DubScore = {
@@ -111,12 +83,9 @@ export type Results = {
   tally: Record<string, number>;
   maxVotes: number;
   votesCast: number;
-  vsResults: Record<string, VsResult>;
   dubScores: DubScore[];
   cueMasters: string[];
   topScore: number;
-  passLabels: string[];
-  passContested: Record<string, string>[];
   solo: boolean;
 };
 
@@ -140,14 +109,11 @@ export type RoomState = {
   settings: Settings;
   maxPlayers: number;
   players: Player[];
-  cast: Record<string, string[]>;
   clip: Clip;
   takes: TakeMeta[];
   turnPlayerId: string | null;
   turnQueue: string[];
   candidates: string[];
-  contested: string[];
-  canRestoreCast: boolean;
   chat: ChatMessage[];
   mini: MiniState;
   premiere: PremiereState | null;

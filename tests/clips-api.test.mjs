@@ -21,13 +21,9 @@ function validClip(videoUrl) {
     tagline: 'A clip made by the API test',
     videoUrl,
     duration: 12,
-    characters: [
-      { name: 'Hero', emoji: '🦸', color: '#ffd23f' },
-      { name: 'Villain', emoji: '😈', color: '#ff4d94' },
-    ],
     lines: [
-      { characterId: 'c2', text: 'Second line first', start: 5, end: 7 },
-      { characterId: 'c1', text: 'First line!', start: 1, end: 3.5 },
+      { text: 'Second line first', start: 5, end: 7 },
+      { text: 'First line!', start: 1, end: 3.5 },
     ],
   };
 }
@@ -46,11 +42,10 @@ test('health, folder clips and static hosting', async (t) => {
   assert.deepEqual(clips.builtin.map((c) => c.id).sort(), ['dungeon-intern', 'lunar-diner']);
   for (const c of clips.builtin) {
     assert.ok(c.id && c.title && c.emoji);
-    assert.ok(c.characters.length >= 2);
+    assert.equal('characters' in c, false, 'clips have no characters');
     assert.ok(c.lines.length >= 1);
     assert.equal(c.builtin, true);
     assert.equal(c.videoUrl, `/clips/${c.id}.mp4`);
-    assert.equal(c.characters.some((ch) => 'pitch' in ch), false, 'no pitch/cartoon voice data');
   }
 
   // Folder videos are served as static files (with range support for video playback).
@@ -63,7 +58,8 @@ test('health, folder clips and static hosting', async (t) => {
   for (const c of clips.builtin) {
     for (const line of c.lines) {
       assert.ok(line.start >= 0 && line.end > line.start && line.end <= c.duration + 0.5, `${c.id}: bad line timing`);
-      assert.ok(c.characters.some((ch) => ch.id === line.characterId), `${c.id}: unknown character`);
+      assert.equal('characterId' in line, false, `${c.id}: line has no character`);
+      assert.equal('speaker' in line, false, `${c.id}: line has no speaker`);
     }
   }
 
@@ -89,7 +85,7 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   const dung = lib.videos.find((v) => v.filename === 'dungeon-intern.mp4');
   assert.equal(dung.hasScript, true);
   assert.equal(dung.title, 'Dungeon Intern');
-  assert.deepEqual(dung.script.characters.map((c) => c.id), ['thaldar', 'pip', 'moss']);
+  assert.equal('characters' in dung.script, false);
   assert.equal(dung.script.lines.length, 5);
 
   // Drop a new video into the folder: it shows up without a restart, first as a draft without script.
@@ -108,13 +104,9 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
     emoji: '🏙️',
     tagline: 'Two pigeons, one pizza box',
     duration: 9,
-    characters: [
-      { id: 'gina', name: 'Gina', emoji: '🐦', color: '#ffd23f' },
-      { id: 'gus', name: 'Gus', emoji: '🕊️', color: '#35d4f0' },
-    ],
     lines: [
-      { characterId: 'gus', text: 'Is that crust?', start: 4, end: 5.5 },
-      { characterId: 'gina', text: 'Finders keepers.', start: 1, end: 3 },
+      { text: 'Is that crust?', start: 4, end: 5.5 },
+      { text: 'Finders keepers.', start: 1, end: 3 },
     ],
   };
 
@@ -131,7 +123,7 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   assert.equal(saved.builtin, true);
   assert.equal(saved.videoUrl, '/clips/rooftop.webm');
   assert.equal(saved.backingUrl, '/clips/rooftop.backing.mp3');
-  assert.deepEqual(saved.characters.map((c) => c.id), ['gina', 'gus']);
+  assert.equal('characters' in saved, false);
   assert.deepEqual(saved.lines.map((l) => l.text), ['Finders keepers.', 'Is that crust?'], 'lines are sorted by start time');
 
   // Talk-part detection endpoint answers (with ffmpeg it returns audio segments; without it a clear error).
@@ -151,12 +143,14 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   // The sidecar JSON file is written next to the video.
   const sidecar = JSON.parse(fs.readFileSync(path.join(srv.clipsDir, 'rooftop.json'), 'utf8'));
   assert.equal(sidecar.title, 'Rooftop Talk');
+  assert.equal('characters' in sidecar, false);
   assert.equal(sidecar.lines.length, 2);
+  assert.deepEqual(Object.keys(sidecar.lines[0]).sort(), ['end', 'start', 'text']);
   clips = await (await fetch(`${srv.base}/api/clips`)).json();
   assert.equal(clips.builtin.length, 3);
   assert.ok(clips.builtin.some((c) => c.id === 'rooftop' && c.title === 'Rooftop Talk'));
 
-  // Editing an existing folder clip keeps its character ids.
+  // Editing an existing folder clip keeps its lines.
   const edited = await fetch(`${srv.base}/api/library/dungeon-intern.mp4`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
@@ -293,7 +287,7 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   const badTiming = await fetch(`${srv.base}/api/clips`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-owner-token': OWNER },
-    body: JSON.stringify({ ...validClip(upData.url), lines: [{ characterId: 'c1', text: 'hi', start: 'soon', end: 'later' }] }),
+    body: JSON.stringify({ ...validClip(upData.url), lines: [{ text: 'hi', start: 'soon', end: 'later' }] }),
   });
   assert.equal(badTiming.status, 400);
 
@@ -302,7 +296,7 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   const untitled = await fetch(`${srv.base}/api/clips`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-owner-token': OWNER },
-    body: JSON.stringify({ ...validClip(up2.url), title: 'No Text Clip', lines: [{ characterId: 'c1', text: '', start: 1, end: 3 }] }),
+    body: JSON.stringify({ ...validClip(up2.url), title: 'No Text Clip', lines: [{ text: '', start: 1, end: 3 }] }),
   });
   assert.equal(untitled.status, 201);
   const untitledClip = (await untitled.json()).clip;
@@ -330,8 +324,9 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   assert.equal(clip.builtin, false);
   assert.equal(clip.ownerToken, undefined, 'owner token must never leak to clients');
   assert.equal(clip.owned, undefined);
-  assert.deepEqual(clip.characters.map((c) => c.id), ['c1', 'c2']);
+  assert.equal('characters' in clip, false);
   assert.deepEqual(clip.lines.map((l) => l.text), ['First line!', 'Second line first'], 'lines are sorted by start time');
+  assert.deepEqual(Object.keys(clip.lines[0]).sort(), ['end', 'start', 'text']);
 
   // --- listing: ownership flag only for the creator token
   const listAnon = await (await fetch(`${srv.base}/api/clips`)).json();

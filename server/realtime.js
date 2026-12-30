@@ -19,7 +19,6 @@ const CHAT_MAX = 80;
 const CHAT_MAX_LEN = 200;
 const VOTING_MS = 90_000;
 const PREMIERE_PREROLL_MS = 3500;
-const PREMIERE_PREROLL_NEXT_MS = 2800;
 const EMPTY_ROOM_TTL_MS = 5 * 60_000;
 const DISCONNECT_REMOVE_LOBBY_MS = 45_000;
 const HOST_MIGRATE_MS = 20_000;
@@ -198,108 +197,29 @@ export function registerRealtime({ io, clipStore, takes }) {
     if (!anyConnected) maintTimer(room, () => destroyRoom(room, 'everyone left'), EMPTY_ROOM_TTL_MS);
   }
 
+  /** Players who act in this round: everyone in the lobby at round start. */
   function candidateIds(room) {
-    const set = new Set();
-    for (const ids of Object.values(room.cast)) for (const pid of ids) if (room.players.has(pid)) set.add(pid);
-    return [...set];
+    return [...room.players.values()].filter((p) => !p.spectating).map((p) => p.id);
   }
 
   function isSpectator(room, playerId) {
-    return !Object.values(room.cast).some((ids) => ids.includes(playerId));
-  }
-
-  function contestedIds(room) {
-    if (room.isSolo) return [];
-    const out = [];
-    for (const c of room.clip?.characters || []) {
-      const ids = (room.cast[c.id] || []).filter((pid) => room.players.has(pid));
-      const hasLine = room.clip.lines.some((l) => l.characterId === c.id);
-      if (hasLine && ids.length === 2) out.push(c.id);
-    }
-    return out;
+    const p = room.players.get(playerId);
+    return !p || !!p.spectating;
   }
 
   function turnQueue(room) {
-    const q = [];
-    for (const line of room.clip.lines) {
-      for (const pid of room.cast[line.characterId] || []) {
-        if (room.players.has(pid) && !q.includes(pid)) q.push(pid);
-      }
-    }
-    return q;
+    return [...room.players.values()]
+      .filter((p) => p.connected && !p.spectating)
+      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .map((p) => p.id);
   }
 
-  function sanitizeCast(room) {
-    const valid = new Map((room.clip?.characters || []).map((c) => [c.id, c]));
-    const next = {};
-    for (const c of room.clip?.characters || []) next[c.id] = [];
-    for (const [cid, ids] of Object.entries(room.cast || {})) {
-      if (!valid.has(cid) || !Array.isArray(ids)) continue;
-      for (const pid of ids) {
-        if (room.players.has(pid) && !next[cid].includes(pid) && next[cid].length < 2) next[cid].push(pid);
-      }
-    }
-    room.cast = next;
-  }
-
-  function autoCast(room, { shuffle = false } = {}) {
-    const players = [...room.players.values()].filter((p) => p.connected !== false).map((p) => p.id);
-    if (shuffle) {
-      for (let i = players.length - 1; i > 0; i--) {
-        const j = crypto.randomInt(i + 1);
-        [players[i], players[j]] = [players[j], players[i]];
-      }
-    }
-    const chars = (room.clip?.characters || []).filter((c) => room.clip.lines.some((l) => l.characterId === c.id));
-    room.cast = {};
-    for (const c of room.clip?.characters || []) room.cast[c.id] = [];
-    if (!players.length || !chars.length) return;
-    chars.forEach((c, i) => {
-      const first = players[i % players.length];
-      room.cast[c.id] = [first];
-    });
-    // More players than characters: wrap around as head-to-head duels (up to 2 per character).
-    if (players.length > chars.length) {
-      chars.forEach((c, i) => {
-        const second = players[(i + chars.length) % players.length];
-        if (second && !room.cast[c.id].includes(second) && room.cast[c.id].length < 2) room.cast[c.id].push(second);
-      });
-    }
-  }
-
-  /** Give characters that lost their actor to any connected player who has no role yet. */
-  function fillMissingCast(room) {
-    const chars = (room.clip?.characters || []).filter((c) => room.clip.lines.some((l) => l.characterId === c.id));
-    if (!chars.length || !room.cast) return;
-    for (const c of room.clip?.characters || []) if (!room.cast[c.id]) room.cast[c.id] = [];
-    const assigned = new Set(Object.values(room.cast).flat());
-    const free = [...room.players.values()].filter((p) => p.connected !== false && !assigned.has(p.id)).map((p) => p.id);
-    for (const c of chars) {
-      if ((room.cast[c.id] || []).length > 0 || !free.length) continue;
-      room.cast[c.id] = [free.shift()];
-    }
-  }
-
-  function applyLastRoles(room) {
-    const last = room.lastRoles;
-    if (!last) return false;
-    room.cast = {};
-    let any = false;
-    for (const c of room.clip?.characters || []) {
-      const ids = (last[c.id] || []).filter((pid) => room.players.has(pid)).slice(0, 2);
-      room.cast[c.id] = ids;
-      if (ids.length) any = true;
-    }
-    return any;
-  }
-
-  function clearRound(room, { keepCast = true } = {}) {
+  function clearRound(room) {
     clearGameTimers(room);
     for (const takeId of room.takes.keys()) takes.delete(takeId);
     room.takes.clear();
     room.takeBytes = 0;
     room.votes = new Map();
-    room.vsVotes = {};
     room.results = null;
     room.premiere = null;
     room.mini = { round: 0, state: 'idle', goAt: null, taps: {}, startedBy: null };
@@ -309,11 +229,9 @@ export function registerRealtime({ io, clipStore, takes }) {
     room.votingEndsAt = 0;
     room.recordingStartedAt = 0;
     for (const p of room.players.values()) p.done = false;
-    if (!keepCast) room.cast = {};
   }
 
   function serializeRoom(room) {
-    const contested = contestedIds(room);
     const inVoting = room.phase === 'voting';
     const candidates = candidateIds(room);
     return {
@@ -338,12 +256,10 @@ export function registerRealtime({ io, clipStore, takes }) {
           isHost: p.id === room.hostId,
           isSpectator: isSpectator(room, p.id),
         })),
-      cast: room.cast,
       clip: publicClip(room.clip),
       takes: [...room.takes.values()].map((t) => ({
         id: t.id,
         playerId: t.playerId,
-        characterId: t.characterId,
         lineIndex: t.lineIndex,
         score: t.score,
         durationMs: t.durationMs,
@@ -354,16 +270,12 @@ export function registerRealtime({ io, clipStore, takes }) {
       turnPlayerId: room.turnPlayerId,
       turnQueue: room.settings.inTurns ? room.turnQueue : [],
       candidates,
-      contested,
-      canRestoreCast: !!room.lastRoles,
       chat: room.chat,
       mini: room.mini,
       premiere: room.premiere
         ? {
-            passes: room.premiere.passes,
-            currentPass: room.premiere.currentPass,
             premiereAt: room.premiere.premiereAt,
-            passEndsAt: room.premiere.passEndsAt,
+            endsAt: room.premiere.endsAt,
           }
         : null,
       voting: inVoting
@@ -371,7 +283,6 @@ export function registerRealtime({ io, clipStore, takes }) {
             startedAt: room.votingStartedAt,
             endsAt: room.votingEndsAt,
             votedBest: [...room.votes.keys()],
-            vsVoted: Object.fromEntries(contested.map((cid) => [cid, Object.keys(room.vsVotes[cid] || {})])),
           }
         : null,
       results: room.results,
@@ -427,6 +338,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       joinedAt: Date.now(),
       connected: true,
       done: false,
+      spectating: false,
     };
     const room = {
       code,
@@ -438,15 +350,11 @@ export function registerRealtime({ io, clipStore, takes }) {
       phase: 'lobby',
       settings: { ...DEFAULT_SETTINGS, isPublic: solo ? false : !!isPublic },
       players: new Map([[player.id, player]]),
-      cast: {},
-      castManual: false,
       clip,
       takes: new Map(),
       takeBytes: 0,
-      lastRoles: null,
       chat: [],
       votes: new Map(),
-      vsVotes: {},
       results: null,
       premiere: null,
       mini: { round: 0, state: 'idle', goAt: null, taps: {}, startedBy: null },
@@ -460,7 +368,6 @@ export function registerRealtime({ io, clipStore, takes }) {
       votingEndsAt: 0,
     };
     rooms.set(code, room);
-    autoCast(room);
     bind(socket, room, player);
     console.log(`[room ${code}] created by ${player.name}${solo ? ' (solo)' : ''}`);
     return { room, player, token, code };
@@ -529,11 +436,10 @@ export function registerRealtime({ io, clipStore, takes }) {
       joinedAt: Date.now(),
       connected: true,
       done: false,
+      // Late joiners watch this round and join the next one.
+      spectating: room.phase !== 'lobby' || room.isSolo,
     };
     room.players.set(player.id, player);
-    // Late joiners in a running party watch as spectators. New lobby joiners are auto-cast
-    // unless the host has arranged the cast by hand.
-    if (room.phase === 'lobby' && !room.isSolo && !room.castManual) autoCast(room);
     bind(socket, room, player);
     console.log(`[room ${room.code}] ${player.name} joined during ${room.phase}`);
     return { room, player, token: player.token, code: room.code };
@@ -582,6 +488,7 @@ export function registerRealtime({ io, clipStore, takes }) {
         joinedAt: now + i,
         connected: false,
         done: false,
+        spectating: false,
       });
     });
     const room = {
@@ -594,15 +501,11 @@ export function registerRealtime({ io, clipStore, takes }) {
       phase: 'lobby',
       settings: { ...DEFAULT_SETTINGS, isPublic: false },
       players,
-      cast: {},
-      castManual: false,
       clip,
       takes: new Map(),
       takeBytes: 0,
-      lastRoles: null,
       chat: [],
       votes: new Map(),
-      vsVotes: {},
       results: null,
       premiere: null,
       mini: { round: 0, state: 'idle', goAt: null, taps: {}, startedBy: null },
@@ -625,17 +528,10 @@ export function registerRealtime({ io, clipStore, takes }) {
 
   function startRecording(room) {
     if (room.phase !== 'lobby') return { error: 'The party is not in the lobby.' };
-    sanitizeCast(room);
-    // Automatic casting is re-rolled for the round. A manual cast is kept exactly:
-    // empty roles stay open (silent lines) and unassigned players stay spectators.
-    if (!room.castManual && !room.isSolo) autoCast(room);
-    for (const cid of Object.keys(room.cast)) {
-      room.cast[cid] = (room.cast[cid] || []).filter((pid) => room.players.get(pid)?.connected);
+    if (candidateIds(room).filter((pid) => room.players.get(pid)?.connected).length === 0) {
+      return { error: 'At least one connected player is needed before recording.' };
     }
-    if (candidateIds(room).length === 0) {
-      return { error: 'Assign at least one connected player to a character before recording.' };
-    }
-    clearRound(room, { keepCast: true });
+    clearRound(room);
     room.phase = 'recording';
     room.recordingStartedAt = Date.now();
     room.turnQueue = room.settings.inTurns ? turnQueue(room) : [];
@@ -661,43 +557,18 @@ export function registerRealtime({ io, clipStore, takes }) {
 
   function beginPremiere(room) {
     clearGameTimers(room);
-    const contested = contestedIds(room);
-    const passCount = contested.length > 0 ? 2 : 1;
-    const passes = [];
-    for (let i = 0; i < passCount; i++) {
-      passes.push({
-        index: i,
-        label: passCount > 1 ? (i === 0 ? 'Version A' : 'Version B') : 'Full cut',
-        contested: Object.fromEntries(contested.map((cid) => [cid, room.cast[cid][i]])),
-      });
-    }
     room.phase = 'premiere';
     room.turnPlayerId = null;
-    room.premiere = {
-      passes,
-      currentPass: 0,
-      premiereAt: 0,
-      passEndsAt: 0,
-      duration: room.clip.duration,
-    };
-    schedulePass(room, 0);
-  }
-
-  function schedulePass(room, idx) {
-    clearGameTimers(room);
-    const pre = idx === 0 ? PREMIERE_PREROLL_MS : PREMIERE_PREROLL_NEXT_MS;
-    room.premiere.currentPass = idx;
-    room.premiere.premiereAt = Date.now() + pre;
-    room.premiere.passEndsAt = room.premiere.premiereAt + Math.ceil((room.clip.duration + 0.9) * 1000);
+    const premiereAt = Date.now() + PREMIERE_PREROLL_MS;
+    const endsAt = premiereAt + Math.ceil((room.clip.duration + 0.9) * 1000);
+    room.premiere = { premiereAt, endsAt };
     broadcast(room);
     gameTimer(
       room,
       () => {
-        if (room.phase !== 'premiere' || room.premiere?.currentPass !== idx) return;
-        if (idx + 1 < room.premiere.passes.length) schedulePass(room, idx + 1);
-        else endPremiere(room);
+        if (room.phase === 'premiere') endPremiere(room);
       },
-      room.premiere.passEndsAt - Date.now(),
+      endsAt - Date.now(),
     );
   }
 
@@ -710,7 +581,6 @@ export function registerRealtime({ io, clipStore, takes }) {
       return;
     }
     room.votes = new Map();
-    room.vsVotes = {};
     room.votingFinishing = false;
     room.votingStartedAt = Date.now();
     room.votingEndsAt = room.votingStartedAt + VOTING_MS;
@@ -723,7 +593,6 @@ export function registerRealtime({ io, clipStore, takes }) {
     const eligible = [...room.players.values()].filter((p) => p.connected).map((p) => p.id);
     if (!eligible.length) return false;
     const candidates = candidateIds(room);
-    const contested = contestedIds(room);
     for (const voter of eligible) {
       const target = room.votes.get(voter);
       if (!target) {
@@ -731,10 +600,6 @@ export function registerRealtime({ io, clipStore, takes }) {
         const others = candidates.filter((c) => c !== voter);
         if (others.length === 0) continue;
         return false;
-      }
-      for (const cid of contested) {
-        const vs = room.vsVotes[cid]?.[voter];
-        if (!vs || !(room.cast[cid] || []).includes(vs)) return false;
       }
     }
     return true;
@@ -771,13 +636,6 @@ export function registerRealtime({ io, clipStore, takes }) {
   function computeResults(room) {
     const clip = room.clip;
     const candidates = candidateIds(room);
-    const contested = contestedIds(room);
-    const lineCounts = new Map(candidates.map((pid) => [pid, 0]));
-    for (const line of clip.lines) {
-      for (const pid of room.cast[line.characterId] || []) {
-        if (lineCounts.has(pid)) lineCounts.set(pid, lineCounts.get(pid) + 1);
-      }
-    }
 
     // Best Voice tally
     const tally = Object.fromEntries(candidates.map((pid) => [pid, 0]));
@@ -785,65 +643,39 @@ export function registerRealtime({ io, clipStore, takes }) {
     const maxVotes = Math.max(0, ...Object.values(tally));
     const bestVoice = maxVotes > 0 ? candidates.filter((pid) => tally[pid] === maxVotes) : [];
 
-    // Versus tallies
-    const vsResults = {};
-    for (const cid of contested) {
-      const [a, b] = room.cast[cid];
-      let votesA = 0;
-      let votesB = 0;
-      for (const target of Object.values(room.vsVotes[cid] || {})) {
-        if (target === a) votesA++;
-        else if (target === b) votesB++;
-      }
-      vsResults[cid] = {
-        a,
-        b,
-        votesA,
-        votesB,
-        winnerId: votesA === votesB ? null : votesA > votesB ? a : b,
-        tied: votesA === votesB,
-      };
-    }
-
     // Dub Score: average timing score of each player's chosen takes. Timing only.
     const chosen = chosenTakes(room);
     const dubScores = [];
     for (const pid of candidates) {
       let sum = 0;
       let n = 0;
-      for (const [idx, line] of clip.lines.entries()) {
-        if (!(room.cast[line.characterId] || []).includes(pid)) continue;
+      for (let idx = 0; idx < clip.lines.length; idx++) {
         const take = chosen.get(`${pid}:${idx}`);
         if (take) {
           sum += take.score;
           n++;
         }
       }
-      const lines = lineCounts.get(pid) || 0;
       dubScores.push({
         playerId: pid,
         score: n > 0 ? Math.round(sum / n) : 0,
         takesCounted: n,
-        lines,
+        lines: clip.lines.length,
       });
     }
     const scored = dubScores.filter((d) => d.takesCounted > 0);
     const topScore = Math.max(0, ...scored.map((d) => d.score));
     const cueMasters = topScore > 0 ? scored.filter((d) => d.score === topScore).map((d) => d.playerId) : [];
 
-    room.lastRoles = Object.fromEntries(Object.entries(room.cast).map(([cid, ids]) => [cid, [...ids]]));
     room.results = {
       finishedAt: Date.now(),
       bestVoice,
       tally,
       maxVotes,
       votesCast: room.votes.size,
-      vsResults,
       dubScores,
       cueMasters,
       topScore,
-      passLabels: (room.premiere?.passes || [{ label: 'Full cut' }]).map((p) => p.label),
-      passContested: (room.premiere?.passes || []).map((p) => p.contested || {}),
       solo: room.isSolo,
     };
   }
@@ -851,7 +683,6 @@ export function registerRealtime({ io, clipStore, takes }) {
   function nextRound(room) {
     if (!['results', 'lobby'].includes(room.phase)) return { error: 'Finish this round first.' };
     clearGameTimers(room);
-    const lastRoles = room.lastRoles || Object.fromEntries(Object.entries(room.cast).map(([cid, ids]) => [cid, [...ids]]));
     // Drop players that left or timed out while the round was running.
     for (const [pid, p] of [...room.players.entries()]) {
       if (!p.connected) {
@@ -861,18 +692,9 @@ export function registerRealtime({ io, clipStore, takes }) {
         }
       }
     }
-    clearRound(room, { keepCast: false });
-    room.lastRoles = lastRoles;
+    clearRound(room);
     room.phase = 'lobby';
-    // Bring the previous cast back, minus players who left.
-    room.cast = {};
-    for (const [cid, ids] of Object.entries(lastRoles)) {
-      room.cast[cid] = ids.filter((pid) => room.players.has(pid) && room.players.get(pid).connected);
-    }
-    sanitizeCast(room);
-    // Only top up holes automatically when the cast was not arranged by hand.
-    if (!room.castManual) fillMissingCast(room);
-    if (candidateIds(room).length === 0) autoCast(room);
+    for (const p of room.players.values()) p.spectating = false;
     return { ok: true };
   }
 
@@ -895,8 +717,6 @@ export function registerRealtime({ io, clipStore, takes }) {
     const clip = clipStore.resolveClipRef(payload);
     if (!clip) return { error: 'That clip does not exist anymore.' };
     room.clip = clip;
-    sanitizeCast(room);
-    if (candidateIds(room).length === 0) autoCast(room);
     return { ok: true };
   }
 
@@ -1046,66 +866,6 @@ export function registerRealtime({ io, clipStore, takes }) {
       broadcast(room);
     });
 
-    socket.on('cast:set', (payload = {}, cb) => {
-      const { room, player } = getCtx(socket);
-      if (!room) return fail(cb, 'You are not in a party.');
-      if (room.hostId !== player.id) return fail(cb, 'Only the host can cast roles.');
-      if (room.phase !== 'lobby') return fail(cb, 'Casting is locked once recording starts.');
-      const cid = String(payload.characterId || '');
-      if (!room.clip.characters.some((c) => c.id === cid)) return fail(cb, 'Unknown character.');
-      const ids = Array.isArray(payload.playerIds) ? payload.playerIds : [];
-      const unique = [...new Set(ids)].filter((pid) => room.players.has(pid));
-      if (unique.length > 2) return fail(cb, 'A character can have at most 2 voice actors (that makes a Versus duel).');
-      room.cast[cid] = unique;
-      room.castManual = true;
-      ack(cb, { ok: true });
-      broadcast(room);
-    });
-
-    socket.on('cast:auto', (_payload, cb) => {
-      const { room, player } = getCtx(socket);
-      if (!room) return fail(cb, 'You are not in a party.');
-      if (room.hostId !== player.id) return fail(cb, 'Only the host can cast roles.');
-      if (room.phase !== 'lobby') return fail(cb, 'Casting is locked once recording starts.');
-      room.castManual = false;
-      autoCast(room);
-      ack(cb, { ok: true });
-      broadcast(room);
-    });
-
-    socket.on('cast:shuffle', (_payload, cb) => {
-      const { room, player } = getCtx(socket);
-      if (!room) return fail(cb, 'You are not in a party.');
-      if (room.hostId !== player.id) return fail(cb, 'Only the host can cast roles.');
-      if (room.phase !== 'lobby') return fail(cb, 'Casting is locked once recording starts.');
-      room.castManual = false;
-      autoCast(room, { shuffle: true });
-      ack(cb, { ok: true });
-      broadcast(room);
-    });
-
-    socket.on('cast:clear', (_payload, cb) => {
-      const { room, player } = getCtx(socket);
-      if (!room) return fail(cb, 'You are not in a party.');
-      if (room.hostId !== player.id) return fail(cb, 'Only the host can cast roles.');
-      if (room.phase !== 'lobby') return fail(cb, 'Casting is locked once recording starts.');
-      for (const c of room.clip.characters) room.cast[c.id] = [];
-      room.castManual = true;
-      ack(cb, { ok: true });
-      broadcast(room);
-    });
-
-    socket.on('cast:last', (_payload, cb) => {
-      const { room, player } = getCtx(socket);
-      if (!room) return fail(cb, 'You are not in a party.');
-      if (room.hostId !== player.id) return fail(cb, 'Only the host can cast roles.');
-      if (room.phase !== 'lobby') return fail(cb, 'Casting is locked once recording starts.');
-      if (!applyLastRoles(room)) return fail(cb, 'No earlier cast to bring back yet.');
-      room.castManual = true;
-      ack(cb, { ok: true });
-      broadcast(room);
-    });
-
     socket.on('room:kick', (payload = {}, cb) => {
       const { room, player } = getCtx(socket);
       if (!room) return fail(cb, 'You are not in a party.');
@@ -1139,6 +899,7 @@ export function registerRealtime({ io, clipStore, takes }) {
         const { room, player } = getCtx(socket);
         if (!room) return fail(cb, 'You are not in a party.');
         if (room.phase !== 'recording') return fail(cb, 'Recording is not active.');
+        if (player.spectating) return fail(cb, 'You are watching this round. Join the next round to record.');
         if (player.done) return fail(cb, 'You already finished your takes.');
         if (room.settings.inTurns && room.turnPlayerId !== player.id) {
           return fail(cb, "It's not your turn yet. Wait for your cue in the green room.");
@@ -1146,10 +907,6 @@ export function registerRealtime({ io, clipStore, takes }) {
         const lineIndex = Number(payload.lineIndex);
         const lines = room.clip.lines;
         if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= lines.length) return fail(cb, 'Unknown line.');
-        const line = lines[lineIndex];
-        if (!(room.cast[line.characterId] || []).includes(player.id)) {
-          return fail(cb, 'That line belongs to a character you are not voicing.');
-        }
         let buffer;
         if (Buffer.isBuffer(payload.buffer)) buffer = payload.buffer;
         else if (payload.buffer instanceof ArrayBuffer) buffer = Buffer.from(payload.buffer);
@@ -1172,7 +929,6 @@ export function registerRealtime({ io, clipStore, takes }) {
         const take = {
           id,
           playerId: player.id,
-          characterId: line.characterId,
           lineIndex,
           mime,
           size: buffer.length,
@@ -1181,7 +937,7 @@ export function registerRealtime({ io, clipStore, takes }) {
           onsetMs: payload.onsetMs == null ? null : clampInt(payload.onsetMs, 0, 60_000, 0),
           endMs: payload.endMs == null ? null : clampInt(payload.endMs, 0, 60_000, 0),
           offsetMs: clampInt(payload.offsetMs, -500, 500, 0),
-          starred: existing.length === 0,
+          starred: ![...room.takes.values()].some((t) => t.lineIndex === lineIndex),
           createdAt: Date.now(),
         };
         room.takes.set(id, take);
@@ -1201,7 +957,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       const target = room.takes.get(payload.takeId);
       if (!target || target.playerId !== player.id) return fail(cb, 'Take not found.');
       for (const t of room.takes.values()) {
-        if (t.playerId === player.id && t.lineIndex === target.lineIndex) t.starred = t.id === target.id;
+        if (t.lineIndex === target.lineIndex) t.starred = t.id === target.id;
       }
       ack(cb, { ok: true });
       broadcast(room);
@@ -1217,7 +973,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       takes.delete(target.id);
       if (target.starred) {
         const rest = [...room.takes.values()]
-          .filter((t) => t.playerId === player.id && t.lineIndex === target.lineIndex)
+          .filter((t) => t.lineIndex === target.lineIndex)
           .sort((a, b) => b.createdAt - a.createdAt);
         if (rest[0]) rest[0].starred = true;
       }
@@ -1234,13 +990,18 @@ export function registerRealtime({ io, clipStore, takes }) {
         if (room.settings.inTurns && room.turnPlayerId !== player.id) {
           return fail(cb, "It's not your turn yet.");
         }
-        // Every line assigned to this player needs at least one take.
-        const missing = [];
-        room.clip.lines.forEach((line, idx) => {
-          if (!(room.cast[line.characterId] || []).includes(player.id)) return;
-          if (![...room.takes.values()].some((t) => t.playerId === player.id && t.lineIndex === idx)) missing.push(idx);
-        });
-        if (missing.length) return fail(cb, `Record at least one take for all your lines first (${missing.length} left).`);
+        if (player.spectating) return fail(cb, 'You are watching this round. Join the next round to record.');
+        const myTakes = [...room.takes.values()].filter((t) => t.playerId === player.id);
+        const covered = room.clip.lines.every((_, idx) => [...room.takes.values()].some((t) => t.lineIndex === idx));
+        if (!covered) {
+          const missing = room.clip.lines.filter((_, idx) => ![...room.takes.values()].some((t) => t.lineIndex === idx)).length;
+          if (room.settings.inTurns && myTakes.length === 0) {
+            return fail(cb, 'Record at least one line before you finish your turn.');
+          }
+          if (!room.settings.inTurns) {
+            return fail(cb, `Record at least one take for all lines first (${missing} left).`);
+          }
+        }
         player.done = true;
         let allDone;
         if (room.settings.inTurns) {
@@ -1280,10 +1041,8 @@ export function registerRealtime({ io, clipStore, takes }) {
       if (!room) return fail(cb, 'You are not in a party.');
       if (room.hostId !== player.id) return fail(cb, 'Only the host can skip ahead.');
       if (room.phase !== 'premiere') return fail(cb, 'The premiere is not playing.');
-      const idx = room.premiere.currentPass;
       ack(cb, { ok: true });
-      if (idx + 1 < room.premiere.passes.length) schedulePass(room, idx + 1);
-      else endPremiere(room);
+      endPremiere(room);
     });
 
     socket.on('vote:best', (payload = {}, cb) => {
@@ -1292,26 +1051,11 @@ export function registerRealtime({ io, clipStore, takes }) {
       if (room.phase !== 'voting') return fail(cb, 'Voting is closed.');
       const target = String(payload.playerId || '');
       const candidates = candidateIds(room);
-      if (!candidates.includes(target)) return fail(cb, 'That player has no role to vote for.');
+      if (!candidates.includes(target)) return fail(cb, 'Pick a player from this round.');
       if (target === player.id && candidates.some((c) => c !== player.id)) {
         return fail(cb, 'You cannot vote for yourself. Pick a friend!');
       }
       room.votes.set(player.id, target);
-      ack(cb, { ok: true });
-      broadcast(room);
-      maybeFinishVoting(room);
-    });
-
-    socket.on('vote:vs', (payload = {}, cb) => {
-      const { room, player } = getCtx(socket);
-      if (!room) return fail(cb, 'You are not in a party.');
-      if (room.phase !== 'voting') return fail(cb, 'Voting is closed.');
-      const cid = String(payload.characterId || '');
-      const target = String(payload.playerId || '');
-      if (!contestedIds(room).includes(cid)) return fail(cb, 'That role is not a Versus duel.');
-      if (!(room.cast[cid] || []).includes(target)) return fail(cb, 'Pick one of the two contenders.');
-      if (!room.vsVotes[cid]) room.vsVotes[cid] = {};
-      room.vsVotes[cid][player.id] = target;
       ack(cb, { ok: true });
       broadcast(room);
       maybeFinishVoting(room);
@@ -1460,10 +1204,6 @@ export function registerRealtime({ io, clipStore, takes }) {
     const p = room.players.get(playerId);
     if (!p) return;
     room.players.delete(playerId);
-    for (const [cid, ids] of Object.entries(room.cast)) {
-      room.cast[cid] = ids.filter((id) => id !== playerId);
-    }
-    if (room.phase === 'lobby' && !room.isSolo && !room.castManual && room.players.size > 0) autoCast(room);
     for (const [sid, meta] of socketMeta) {
       if (meta.code === room.code && meta.playerId === playerId) {
         const s = io.sockets.sockets.get(sid);
@@ -1493,8 +1233,8 @@ export function registerRealtime({ io, clipStore, takes }) {
       if (rooms.has(room.code)) broadcast(room);
       return;
     }
-    // Outside the lobby (or without an explicit leave) the seat stays so cast,
-    // takes and results remain intact; the player can rejoin with their token.
+    // Outside the lobby (or without an explicit leave) the seat stays so takes
+    // and results remain intact; the player can rejoin with their token.
     const stillConnected = [...socketMeta.values()].some((m) => m.code === room.code && m.playerId === player.id);
     if (!stillConnected) {
       player.connected = false;
