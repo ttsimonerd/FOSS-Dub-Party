@@ -458,3 +458,138 @@ test('host kick: removed player is told, others are not', async (t) => {
   const gone = await b.call('chat:send', { text: 'still here?' });
   assert.match(gone.error, /not in a party/i);
 });
+
+test('solo run: a second person cannot join, even after recording starts', async (t) => {
+  const srv = await startServer();
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Solo', emoji: '🎬', color: '#c084fc', solo: true, clipId: 'dungeon-intern' });
+  const lobbyJoin = await b.call('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  assert.match(lobbyJoin.error, /solo run/i);
+
+  await a.ok('room:startRecording');
+  let st = await a.waitFor((s) => s.phase === 'recording', 'solo recording');
+  const lateJoin = await b.call('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  assert.match(lateJoin.error, /solo run/i);
+  await sleep(80);
+  st = a.latest;
+  assert.equal(st.players.length, 1, 'nobody else is seated in a solo run');
+  assert.equal(st.phase, 'recording');
+});
+
+test('an empty room survives when someone rejoins before the cleanup time', async (t) => {
+  const srv = await startServer({ EMPTY_ROOM_TTL_MS: '400' });
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  const b2 = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    b2.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+  await b2.ready();
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern' });
+  const joined = await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+  await a.ok('room:startRecording');
+  await a.waitFor((s) => s.phase === 'recording', 'recording');
+
+  // Everyone leaves during the round, so the seats stay and the empty-room timer starts.
+  await a.ok('room:leave');
+  await b.ok('room:leave');
+  // Ben comes back with his saved token before the timer fires.
+  const back = await b2.ok('room:join', { code: created.code, token: joined.token, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  assert.equal(back.rejoined, true);
+  assert.equal(back.state.phase, 'recording');
+
+  await sleep(800);
+  assert.equal(b2.closed, false, 'the room is still open after the old cleanup timer fires');
+  await b2.ok('chat:send', { text: 'still here' });
+  const st = await b2.waitFor((s) => s.chat.some((m) => m.text === 'still here'), 'room still accepts messages');
+  assert.equal(st.code, created.code);
+});
+
+test('lobby host migration removes the offline former host', async (t) => {
+  const srv = await startServer({ HOST_MIGRATE_MS: '150' });
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern' });
+  const B = (await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' })).playerId;
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+
+  a.close();
+  const st = await b.waitFor((s) => s.hostId === B && s.players.length === 1, 'host moved and offline host removed', 4000);
+  assert.equal(st.players[0].id, B);
+  assert.equal(st.players[0].isHost, true);
+});
+
+test('free-for-all: the premiere starts when the last unfinished player leaves', async (t) => {
+  const srv = await startServer();
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern' });
+  const A = created.playerId;
+  await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+  await a.ok('room:startRecording');
+  let st = await a.waitFor((s) => s.phase === 'recording', 'recording');
+  await uploadOwnTakes(a, st, A);
+  await a.ok('player:done');
+  st = await a.waitFor((s) => s.players.find((p) => p.id === A)?.done === true, 'A done');
+  assert.equal(st.phase, 'recording');
+
+  await b.ok('room:leave');
+  st = await a.waitFor((s) => s.phase === 'premiere', 'premiere after B leaves');
+  assert.ok(st.premiere.endsAt > st.premiere.premiereAt);
+});
+
+test('free-for-all: a dropped player gets a short grace, then the premiere starts', async (t) => {
+  const srv = await startServer({ RECORDING_LEAVE_GRACE_MS: '150' });
+  const a = new Peer(srv.base);
+  const b = new Peer(srv.base);
+  t.after(async () => {
+    a.close();
+    b.close();
+    await srv.stop();
+  });
+  await Promise.all([a.ready(), b.ready()]);
+
+  const created = await a.ok('room:create', { name: 'Ana', emoji: '🦊', color: '#ffd23f', clipId: 'dungeon-intern' });
+  const A = created.playerId;
+  await b.ok('room:join', { code: created.code, name: 'Ben', emoji: '🐸', color: '#35d4f0' });
+  await a.waitFor((s) => s.players.length === 2, 'two players');
+  await a.ok('room:startRecording');
+  let st = await a.waitFor((s) => s.phase === 'recording', 'recording');
+  await uploadOwnTakes(a, st, A);
+  await a.ok('player:done');
+  st = await a.waitFor((s) => s.players.find((p) => p.id === A)?.done === true, 'A done');
+  assert.equal(st.phase, 'recording');
+
+  b.close();
+  st = await a.waitFor((s) => s.phase === 'premiere', 'premiere after the disconnect grace', 4000);
+  assert.ok(st.premiere.endsAt > st.premiere.premiereAt);
+});

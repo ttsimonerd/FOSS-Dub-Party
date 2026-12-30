@@ -52,8 +52,9 @@ export function GreenRoom({ room, me, isHost }: Props) {
     [room],
   );
 
-  const allDone = progress.length > 0 && progress.every((x) => x.done);
-  const playersLeft = progress.filter((x) => !x.done).length;
+  const connectedProgress = progress.filter((x) => x.player.connected);
+  const allDone = connectedProgress.length > 0 && connectedProgress.every((x) => x.done);
+  const playersLeft = connectedProgress.filter((x) => !x.done).length;
 
   const myLines = useMemo(() => linesForPlayer(room, me), [room, me]);
 
@@ -73,7 +74,9 @@ export function GreenRoom({ room, me, isHost }: Props) {
       : allDone
         ? 'Roll the cameras — the premiere is about to begin.'
         : mePlayer?.done
-          ? `${playersLeft} ${plural(playersLeft, 'player')} still recording. Play a duel or chat while you wait.`
+          ? playersLeft > 0
+            ? `${playersLeft} ${plural(playersLeft, 'player')} still recording. Play a duel or chat while you wait.`
+            : 'Waiting for the others — the premiere starts in a moment.'
           : 'Grab your headset — waiting for the room.';
 
   const myTap = m.taps[me];

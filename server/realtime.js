@@ -19,9 +19,18 @@ const CHAT_MAX = 80;
 const CHAT_MAX_LEN = 200;
 const VOTING_MS = 90_000;
 const PREMIERE_PREROLL_MS = 3500;
-const EMPTY_ROOM_TTL_MS = 5 * 60_000;
+/** Optional environment override (tests use it to shorten waits). */
+function envMs(name, fallback) {
+  const raw = process.env[name];
+  if (raw == null || raw === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+const EMPTY_ROOM_TTL_MS = envMs('EMPTY_ROOM_TTL_MS', 5 * 60_000);
 const DISCONNECT_REMOVE_LOBBY_MS = 45_000;
-const HOST_MIGRATE_MS = 20_000;
+const HOST_MIGRATE_MS = envMs('HOST_MIGRATE_MS', 20_000);
+const RECORDING_LEAVE_GRACE_MS = envMs('RECORDING_LEAVE_GRACE_MS', 10_000);
 const TAKE_MIMES = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/x-m4a'];
 const REACTION_EMOJIS = ['😂', '😱', '🔥', '👏', '💀', '🎉', '❤️', '😎', '🤣', '👀'];
 
@@ -185,6 +194,8 @@ export function registerRealtime({ io, clipStore, takes }) {
           .sort((a, b) => a.joinedAt - b.joinedAt)[0];
         if (next) {
           room.hostId = next.id;
+          // In the lobby an offline former host is a regular player now: free the seat.
+          if (room.phase === 'lobby') removePlayer(room, player.id);
           broadcast(room);
         }
       },
@@ -194,7 +205,17 @@ export function registerRealtime({ io, clipStore, takes }) {
 
   function scheduleEmptyRoomCleanup(room) {
     const anyConnected = [...room.players.values()].some((p) => p.connected);
-    if (!anyConnected) maintTimer(room, () => destroyRoom(room, 'everyone left'), EMPTY_ROOM_TTL_MS);
+    if (!anyConnected) {
+      maintTimer(
+        room,
+        () => {
+          // Someone may have rejoined while the timer was waiting.
+          if ([...room.players.values()].some((p) => p.connected)) return;
+          destroyRoom(room, 'everyone left');
+        },
+        EMPTY_ROOM_TTL_MS,
+      );
+    }
   }
 
   /** Players who act in this round: everyone in the lobby at round start. */
@@ -424,8 +445,10 @@ export function registerRealtime({ io, clipStore, takes }) {
       }
     }
 
-    if (room.phase === 'lobby' && room.players.size >= (room.isSolo ? 1 : MAX_PLAYERS)) {
-      return { error: room.isSolo ? 'That is a solo run, not a party.' : 'This party is full (8 players max).' };
+    // A solo run is one person only: no new seats, even as a spectator.
+    if (room.isSolo) return { error: 'That is a solo run, not a party.' };
+    if (room.phase === 'lobby' && room.players.size >= MAX_PLAYERS) {
+      return { error: 'This party is full (8 players max).' };
     }
     if (room.players.size >= MAX_TOTAL) return { error: 'This party is full right now. Try again later.' };
 
@@ -553,6 +576,12 @@ export function registerRealtime({ io, clipStore, takes }) {
     return candidateIds(room)
       .map((pid) => room.players.get(pid))
       .filter((p) => p && p.connected);
+  }
+
+  /** True when every connected candidate has finished their takes. */
+  function allRequiredDone(room) {
+    const required = requiredPlayers(room);
+    return required.length > 0 && required.every((p) => p.done);
   }
 
   function beginPremiere(room) {
@@ -1011,8 +1040,7 @@ export function registerRealtime({ io, clipStore, takes }) {
         if (room.settings.inTurns) {
           allDone = advanceTurn(room);
         } else {
-          const required = requiredPlayers(room);
-          allDone = required.length > 0 && required.every((p) => p.done);
+          allDone = allRequiredDone(room);
         }
         ack(cb, { ok: true });
         if (allDone) {
@@ -1185,16 +1213,7 @@ export function registerRealtime({ io, clipStore, takes }) {
         );
       }
       if (room.hostId === player.id) scheduleHostMigration(room, player);
-      if (room.phase === 'recording' && room.settings.inTurns && room.turnPlayerId === player.id) {
-        maintTimer(
-          room,
-          () => {
-            if (room.phase !== 'recording' || room.turnPlayerId !== player.id || player.connected) return;
-            yieldTurnOnLeave(room, player);
-          },
-          10_000,
-        );
-      }
+      scheduleDisconnectGrace(room, player);
       scheduleEmptyRoomCleanup(room);
       broadcast(room);
     });
@@ -1231,6 +1250,40 @@ export function registerRealtime({ io, clipStore, takes }) {
     return true;
   }
 
+  /** A player left the recording for good: pass their turn, or start the premiere when everyone else is done. */
+  function advanceOnLeave(room, player) {
+    if (room.phase !== 'recording') return false;
+    if (room.settings.inTurns) return yieldTurnOnLeave(room, player);
+    if (!allRequiredDone(room)) return false;
+    beginPremiere(room);
+    return true;
+  }
+
+  /** A closed tab may be a short disconnect: wait a short grace, then move the round on if the player stays away. */
+  function scheduleDisconnectGrace(room, player) {
+    if (room.phase !== 'recording') return;
+    if (room.settings.inTurns) {
+      if (room.turnPlayerId !== player.id) return;
+      maintTimer(
+        room,
+        () => {
+          if (room.phase !== 'recording' || room.turnPlayerId !== player.id || player.connected) return;
+          yieldTurnOnLeave(room, player);
+        },
+        RECORDING_LEAVE_GRACE_MS,
+      );
+      return;
+    }
+    maintTimer(
+      room,
+      () => {
+        if (room.phase !== 'recording' || room.settings.inTurns || player.connected) return;
+        if (!player.done && allRequiredDone(room)) beginPremiere(room);
+      },
+      RECORDING_LEAVE_GRACE_MS,
+    );
+  }
+
   function leaveRoom(socket, explicit) {
     const meta = socketMeta.get(socket.id);
     if (!meta) return;
@@ -1252,7 +1305,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       player.disconnectedAt = Date.now();
       if (room.hostId === player.id) scheduleHostMigration(room, player);
       scheduleEmptyRoomCleanup(room);
-      if (explicit && yieldTurnOnLeave(room, player)) return;
+      if (explicit && advanceOnLeave(room, player)) return;
     }
     if (rooms.has(room.code)) broadcast(room);
   }

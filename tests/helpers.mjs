@@ -61,7 +61,7 @@ export function writeFixtureClips(clipsDir) {
 }
 
 /** Spawn a real server process on a free port with an isolated data dir and clips folder. */
-export async function startServer() {
+export async function startServer(extraEnv = {}) {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-test-'));
   const clipsDir = path.join(dir, 'clips');
@@ -80,6 +80,7 @@ export async function startServer() {
       DISCORD_BOT_DISABLED: '1',
       DISCORD_CLIENT_ID: '',
       DISCORD_CLIENT_SECRET: '',
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
