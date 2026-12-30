@@ -54,6 +54,7 @@ async function newPage(browser, base, profile = PROFILE, extra = {}) {
       }
     });
   }
+  if (extra.beforeGoto) await extra.beforeGoto(page);
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   return page;
 }
@@ -216,15 +217,26 @@ async function main() {
 
     step('Home stops polling public rooms while the tab is hidden, then manual refresh still works');
     {
-      const page = await newPage(browser, srv.base, PROFILE, { onError: trackErrors('polling') });
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Network.enable');
       const polls = [];
-      cdp.on('Network.webSocketFrameSent', (e) => {
-        if (e.response.payloadData.includes('rooms:public')) polls.push(Date.now());
+      const page = await newPage(browser, srv.base, PROFILE, {
+        onError: trackErrors('polling'),
+        // Attach before the page loads: socket.io starts on HTTP long-polling and then upgrades,
+        // so the first rooms:public request can arrive over either transport.
+        beforeGoto: async (p) => {
+          const cdp = await p.context().newCDPSession(p);
+          await cdp.send('Network.enable');
+          const note = (text) => {
+            if (typeof text === 'string' && text.includes('rooms:public')) polls.push(Date.now());
+          };
+          cdp.on('Network.webSocketFrameSent', (e) => note(e.response?.payloadData));
+          cdp.on('Network.requestWillBeSent', (e) => {
+            if (e.request?.method === 'POST' && /\/socket\.io\//.test(e.request.url)) note(e.request.postData);
+          });
+        },
       });
       await page.waitForSelector('.tile-find');
-      await page.waitForTimeout(1500);
+      const firstPollDeadline = Date.now() + 2500;
+      while (polls.length === 0 && Date.now() < firstPollDeadline) await sleep(50);
       assert(polls.length >= 1, 'no initial rooms:public poll was seen');
       await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
