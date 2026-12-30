@@ -161,6 +161,8 @@ async function main() {
       await page.waitForSelector('.recorder');
       assert((await page.locator('.line-tab').count()) > 0, 'recorder did not show any lines');
       assert((await page.locator('.actor-row, .char-row').count()) === 0, 'recorder still shows character rows');
+      assert((await page.locator('.line-text').count()) === 0, 'recorder still shows captions');
+      assert(!/You turned her against me/i.test(await page.locator('.recorder').innerText()), 'recorder shows caption text from a legacy clip');
       done('casting controls and character rows are gone');
       await page.context().close();
     }

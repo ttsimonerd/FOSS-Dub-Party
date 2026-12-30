@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { createClipStore } from '../server/clips.js';
 import { startServer } from './helpers.mjs';
 
 const OWNER = 'test-owner-token-123456';
@@ -21,6 +23,7 @@ function validClip(videoUrl) {
     tagline: 'A clip made by the API test',
     videoUrl,
     duration: 12,
+    // Kept in the payload on purpose: older clients sent caption text and the server must ignore it.
     lines: [
       { text: 'Second line first', start: 5, end: 7 },
       { text: 'First line!', start: 1, end: 3.5 },
@@ -60,6 +63,8 @@ test('health, folder clips and static hosting', async (t) => {
       assert.ok(line.start >= 0 && line.end > line.start && line.end <= c.duration + 0.5, `${c.id}: bad line timing`);
       assert.equal('characterId' in line, false, `${c.id}: line has no character`);
       assert.equal('speaker' in line, false, `${c.id}: line has no speaker`);
+      assert.equal('text' in line, false, `${c.id}: legacy caption text is dropped`);
+      assert.deepEqual(Object.keys(line).sort(), ['end', 'start'], `${c.id}: a line carries timing only`);
     }
   }
 
@@ -87,6 +92,7 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   assert.equal(dung.title, 'Dungeon Intern');
   assert.equal('characters' in dung.script, false);
   assert.equal(dung.script.lines.length, 5);
+  for (const l of dung.script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start'], 'legacy caption text is dropped from folder scripts');
 
   // Drop a new video into the folder: it shows up without a restart, first as a draft without script.
   fs.writeFileSync(path.join(srv.clipsDir, 'rooftop.webm'), Buffer.alloc(2048, 3));
@@ -124,7 +130,7 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   assert.equal(saved.videoUrl, '/clips/rooftop.webm');
   assert.equal(saved.backingUrl, '/clips/rooftop.backing.mp3');
   assert.equal('characters' in saved, false);
-  assert.deepEqual(saved.lines.map((l) => l.text), ['Finders keepers.', 'Is that crust?'], 'lines are sorted by start time');
+  assert.deepEqual(saved.lines, [{ start: 1, end: 3 }, { start: 4, end: 5.5 }], 'lines are sorted by start time and carry timing only');
 
   // Talk-part detection endpoint answers (with ffmpeg it returns audio segments; without it a clear error).
   lib = await (await fetch(`${srv.base}/api/library`)).json();
@@ -145,7 +151,7 @@ test('clips folder: drop-in videos, script editor API, validation', async (t) =>
   assert.equal(sidecar.title, 'Rooftop Talk');
   assert.equal('characters' in sidecar, false);
   assert.equal(sidecar.lines.length, 2);
-  assert.deepEqual(Object.keys(sidecar.lines[0]).sort(), ['end', 'start', 'text']);
+  assert.deepEqual(Object.keys(sidecar.lines[0]).sort(), ['end', 'start'], 'saved scripts have no captions');
   clips = await (await fetch(`${srv.base}/api/clips`)).json();
   assert.equal(clips.builtin.length, 3);
   assert.ok(clips.builtin.some((c) => c.id === 'rooftop' && c.title === 'Rooftop Talk'));
@@ -291,16 +297,16 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   });
   assert.equal(badTiming.status, 400);
 
-  // Text is optional: a line with only timing is valid. (Use its own upload, since deleting the clip removes its video.)
+  // Old clients may still send caption text: it is accepted and dropped, so the line keeps only its timing. (Use its own upload, since deleting the clip removes its video.)
   const up2 = await (await uploadVideo(srv.base)).json();
   const untitled = await fetch(`${srv.base}/api/clips`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-owner-token': OWNER },
-    body: JSON.stringify({ ...validClip(up2.url), title: 'No Text Clip', lines: [{ text: '', start: 1, end: 3 }] }),
+    body: JSON.stringify({ ...validClip(up2.url), title: 'Legacy Text Clip', lines: [{ text: 'old caption', start: 1, end: 3 }] }),
   });
   assert.equal(untitled.status, 201);
   const untitledClip = (await untitled.json()).clip;
-  assert.deepEqual(untitledClip.lines.map((l) => l.text), ['']);
+  assert.deepEqual(untitledClip.lines, [{ start: 1, end: 3 }]);
   // Remove it again so the rest of the test sees only the clip it creates.
   const delUntitled = await fetch(`${srv.base}/api/clips/${untitledClip.id}`, { method: 'DELETE', headers: { 'x-owner-token': OWNER } });
   assert.equal(delUntitled.status, 200);
@@ -325,8 +331,8 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   assert.equal(clip.ownerToken, undefined, 'owner token must never leak to clients');
   assert.equal(clip.owned, undefined);
   assert.equal('characters' in clip, false);
-  assert.deepEqual(clip.lines.map((l) => l.text), ['First line!', 'Second line first'], 'lines are sorted by start time');
-  assert.deepEqual(Object.keys(clip.lines[0]).sort(), ['end', 'start', 'text']);
+  assert.deepEqual(clip.lines, [{ start: 1, end: 3.5 }, { start: 5, end: 7 }], 'lines are sorted by start time and carry timing only');
+  assert.deepEqual(Object.keys(clip.lines[0]).sort(), ['end', 'start']);
 
   // --- listing: ownership flag only for the creator token
   const listAnon = await (await fetch(`${srv.base}/api/clips`)).json();
@@ -362,4 +368,51 @@ test('custom clip lifecycle: upload video, publish, list, permissions, delete', 
   assert.equal(listAfter.custom.length, 0);
   assert.equal((await fetch(`${srv.base}${upData.url}`)).status, 404, 'video file removed with the clip');
   assert.equal(fs.existsSync(path.join(srv.dir, 'uploads', path.basename(upData.url))), false);
+});
+
+test('legacy community clips with captions and characters still load', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dubparty-legacy-clips-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clipsDir = path.join(dir, 'clips');
+  fs.mkdirSync(clipsDir, { recursive: true });
+  const legacy = [
+    {
+      id: 'custom_legacy001',
+      builtin: false,
+      title: 'Old Caption Clip',
+      tagline: 'Made before captions were removed',
+      emoji: '🎬',
+      videoUrl: '/uploads/0123456789abcdef01234567.mp4',
+      duration: 12,
+      createdAt: 1700000000000,
+      ownerToken: 'legacy-owner-token',
+      characters: [{ id: 'c1', name: 'Hero', emoji: '🦸', color: '#ffd23f' }],
+      lines: [
+        { characterId: 'c1', text: 'Second line caption', start: 4, end: 6 },
+        { characterId: 'c1', text: 'First line caption', start: 1, end: 3 },
+      ],
+    },
+  ];
+  fs.writeFileSync(path.join(dir, 'clips.json'), JSON.stringify(legacy));
+  const store = createClipStore(dir, { clipsDir });
+  const listed = store.list().custom;
+  assert.equal(listed.length, 1, 'old custom clip is kept');
+  const clip = listed[0];
+  assert.equal(clip.id, 'custom_legacy001');
+  assert.equal(clip.title, 'Old Caption Clip');
+  assert.equal(clip.tagline, 'Made before captions were removed');
+  assert.equal(clip.emoji, '🎬');
+  assert.equal(clip.videoUrl, '/uploads/0123456789abcdef01234567.mp4');
+  assert.equal(clip.duration, 12);
+  assert.equal(clip.createdAt, 1700000000000);
+  assert.deepEqual(clip.lines, [{ start: 1, end: 3 }, { start: 4, end: 6 }], 'captions and character ids are dropped, timings kept in order');
+  assert.equal('characters' in clip, false);
+  for (const l of clip.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start']);
+  assert.equal(clip.ownerToken, 'legacy-owner-token', 'creator token stays so the owner can delete it');
+  const pub = store.publicCustomClip(clip);
+  assert.equal('ownerToken' in pub, false, 'owner token never leaks');
+  assert.equal(store.resolveClipRef({ customId: 'custom_legacy001' }).title, 'Old Caption Clip');
+  assert.equal(store.findCustom('custom_legacy001').lines.length, 2);
+  store.refresh();
+  assert.deepEqual(store.list().custom[0].lines, [{ start: 1, end: 3 }, { start: 4, end: 6 }]);
 });

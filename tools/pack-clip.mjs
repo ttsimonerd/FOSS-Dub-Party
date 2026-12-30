@@ -81,7 +81,7 @@ Options:
   --stt <backend>       Speech-to-text backend: deepgram or whisperx
   --model <model>       Deepgram model (default: nova-3)
   --whisper-model <m>   Local WhisperX model (default: medium; large-v3 needs ~8 GB VRAM)
-  --no-llm              Skip the LLM step (no AI title/subtitles/best cut)
+  --no-llm              Skip the LLM step (no AI title/tagline/best cut)
   --check               Check ffmpeg, Deepgram, WhisperX and the LLM endpoint
   -h, --help            Show this help
 
@@ -638,26 +638,25 @@ Reply with exactly: {"start_index": <number>, "end_index": <number>}`;
 }
 
 const META_SYSTEM =
-  'You write short, punchy packaging for a party dubbing game: titles, taglines, emojis and clean subtitles. Keep the language of the transcript. Reply with JSON only, no markdown.';
+  'You write short, punchy packaging for a party dubbing game: titles, taglines and emojis. Keep the language of the transcript. Reply with JSON only, no markdown.';
 
 function buildMetaPrompt({ lines, duration, filename }) {
-  const rows = lines.map((l, i) => `${i}. ${l.text}`).join('\n');
+  const rows = lines.map((l) => l.text).join('\n');
   return `Write package metadata for this dubbing clip. It is ${round2(duration)} seconds long.
 
-Lines (index. subtitle):
+Transcript:
 ${rows}
 
 Return exactly this JSON shape:
 {
   "title": "short, funny, specific title, max ${LIMITS.maxTitle} characters, no surrounding quotes",
   "tagline": "one short teaser line, max ${LIMITS.maxTagline} characters",
-  "emoji": "one emoji that fits the clip",
-  "lines": [{"i": 0, "text": "clean subtitle text, max 120 characters"}]
+  "emoji": "one emoji that fits the clip"
 }
 
 Rules:
-- Keep every line index "i" exactly as listed. Do not merge, split, reorder or drop lines.
-- In "lines", fix obvious transcription errors and drop filler words only when the meaning stays the same.
+- Write one short, funny, specific title and one short teaser tagline.
+- Pick one emoji that fits the clip.
 - Source file name (for context only): ${filename}`;
 }
 
@@ -681,34 +680,12 @@ function cleanEmoji(value, fallback) {
 }
 
 /** Merge the model's metadata with safe fallbacks and the game's limits. */
-function applyMetadata(meta, { lines, fallbackTitle }) {
+function applyMetadata(meta, { fallbackTitle }) {
   const m = meta && typeof meta === 'object' ? meta : {};
   const title = cleanLabel(m.title, LIMITS.maxTitle) || fallbackTitle;
   const tagline = cleanLabel(m.tagline, LIMITS.maxTagline);
   const emoji = cleanEmoji(m.emoji, '🎬');
-
-  // Optional cleaned subtitles from the model, keyed by line index.
-  const textByIndex = new Map();
-  if (Array.isArray(m.lines)) {
-    for (const entry of m.lines) {
-      const idx = Number(entry?.i ?? entry?.index);
-      const text = cleanText(entry?.text, LIMITS.maxLineText);
-      if (Number.isInteger(idx) && idx >= 0 && idx < lines.length && text) textByIndex.set(idx, text);
-    }
-  } else if (m.lines && typeof m.lines === 'object') {
-    for (const [key, value] of Object.entries(m.lines)) {
-      const idx = Number(key);
-      const text = cleanText(value, LIMITS.maxLineText);
-      if (Number.isInteger(idx) && idx >= 0 && idx < lines.length && text) textByIndex.set(idx, text);
-    }
-  }
-
-  return {
-    title,
-    tagline,
-    emoji,
-    lines: lines.map((l, i) => ({ ...l, text: textByIndex.get(i) || l.text })),
-  };
+  return { title, tagline, emoji };
 }
 
 // ------------------------------------------------------------------ packaging
@@ -816,7 +793,7 @@ export async function packClip(opts) {
   }
   if (!llm && !opts.noLlm) {
     console.log(
-      '   No LLM key or URL found (PACK_LLM_KEY / OPENAI_API_KEY / PACK_LLM_URL). Using simple defaults for title, subtitles and cut.',
+      '   No LLM key or URL found (PACK_LLM_KEY / OPENAI_API_KEY / PACK_LLM_URL). Using simple defaults for title and cut.',
     );
   }
 
@@ -865,14 +842,14 @@ export async function packClip(opts) {
     timed = limitLines(timed, LIMITS.maxLines);
     console.log(`   ${timed.length} line(s) · ${words.length} words`);
 
-    // 4. Title, tagline and cleaned subtitles.
+    // 4. Title, tagline and emoji.
     const fallbackTitle = titleFromFilename(input);
     let meta = null;
     if (llm) {
       console.log(
         llm.local
-          ? '4/5 Asking the local AI for a title, tagline and clean subtitles…'
-          : '4/5 Asking AI for a title, tagline and clean subtitles…',
+          ? '4/5 Asking the local AI for a title, tagline and emoji…'
+          : '4/5 Asking AI for a title, tagline and emoji…',
       );
       try {
         meta = await chatJson(
@@ -891,7 +868,7 @@ export async function packClip(opts) {
     } else {
       console.log('4/5 Building the script…');
     }
-    const applied = applyMetadata(meta, { lines: timed, fallbackTitle });
+    const applied = applyMetadata(meta, { fallbackTitle });
     const slug = makeSlug(opts, applied.title, input);
 
     // 5. Transcode and package.
@@ -918,7 +895,7 @@ export async function packClip(opts) {
 
     const outInfo = probeVideo(videoPath, ffprobe);
     const outDuration = outInfo.duration || win.end - win.start;
-    const clamped = clampScriptLines(applied.lines, outDuration);
+    const clamped = clampScriptLines(timed, outDuration);
     if (!clamped.length) throw new Error('The cut removed every line. Choose another window with --start/--end.');
 
     const script = {
@@ -927,7 +904,6 @@ export async function packClip(opts) {
       tagline: applied.tagline,
       duration: round2(outDuration),
       lines: clamped.map((l) => ({
-        text: l.text,
         start: l.start,
         end: l.end,
       })),
@@ -1148,14 +1124,14 @@ export async function runWizard(initialOpts = {}) {
       whisperModel = (await p.ask('Whisper model (tiny, base, small, medium, large-v3)', whisperModel)).trim() || 'medium';
       if (!noLlm) {
         const ollamaModel = process.env.PACK_LLM_MODEL || 'qwen2.5:7b';
-        noLlm = !(await p.askYesNo(`Use Ollama (${ollamaModel}) for the title, subtitles and cut pick?`, true));
+        noLlm = !(await p.askYesNo(`Use Ollama (${ollamaModel}) for the title, tagline and cut pick?`, true));
       }
     } else if (!noLlm) {
       const hasLlm = Boolean(process.env.PACK_LLM_KEY || process.env.OPENAI_API_KEY || process.env.PACK_LLM_URL);
       if (hasLlm) {
-        noLlm = !(await p.askYesNo('Use the AI chat model for the title, subtitles and cut pick?', true));
+        noLlm = !(await p.askYesNo('Use the AI chat model for the title, tagline and cut pick?', true));
       } else {
-        p.log('No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY): simple defaults will be used for title, subtitles and cut.');
+        p.log('No LLM key found (PACK_LLM_KEY / OPENAI_API_KEY): simple defaults will be used for title and cut.');
       }
     }
 

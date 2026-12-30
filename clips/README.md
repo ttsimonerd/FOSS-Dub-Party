@@ -20,7 +20,7 @@ clips/
 
 You do not have to write the JSON by hand: open **Clip Maker** in the app, pick the video in the **Clips folder** list, fix the lines, and press **Save script to clips folder**.
 
-When you open a video that has no `.json` yet, Clip Maker asks the server to find the **talk parts** from the audio (via `ffmpeg`, no AI). Detected lines have **no text** — text is optional and only used for subtitles. Detection is a simple loudness check, so loud music can add extra lines; drag or edit the timings by hand, and press **🔍 Find talk parts** to run it again.
+When you open a video that has no `.json` yet, Clip Maker asks the server to find the **talk parts** from the audio (via `ffmpeg`, no AI). Lines are timing only — clips have no captions; players hear the original line and record blind. Detection is a simple loudness check, so loud music can add extra lines; drag or edit the timings by hand, and press **🔍 Find talk parts** to run it again.
 
 A script looks like this:
 
@@ -31,14 +31,15 @@ A script looks like this:
   "tagline": "Probationary goblin, full-time vibes",
   "duration": 16,
   "lines": [
-    { "text": "You turned her against me!", "start": 1, "end": 3.5 },
-    { "text": "", "start": 4, "end": 6.5 }
+    { "start": 1, "end": 3.5 },
+    { "start": 4, "end": 6.5 }
   ]
 }
 ```
 
 - `start` / `end` are in seconds from the start of the video.
-- `text` is optional: leave it out or use `""` and the line just has a timing. Players listen to the original line and record over it; subtitles show `♪ ♪`.
+- A line needs only `start` and `end`. Clips have no captions: players hear the original line and record their own take.
+- Older scripts that still contain a `text` field (or character fields) keep working. Dub Party ignores the extra fields, and Clip Maker drops them when it saves the script again.
 - A video without a `.json` file shows up in the Clip Maker as a draft and waits for its script.
 
 ## Background sound
@@ -67,7 +68,7 @@ On your own computer (not on the server), you can turn a raw video into a ready-
 npm run pack
 ```
 
-This starts a wizard with simple questions (video, local or cloud AI, part to keep, folders). Or run `npm run pack -- path/to/video.mp4 --clips clips` with flags. The packer needs `ffmpeg` and a Deepgram key (`DEEPGRAM_API_KEY`); an optional LLM key (`PACK_LLM_KEY`) adds the AI best-part pick, title, tagline and cleaned subtitles. To keep everything local, add `--local`: WhisperX does speech-to-text on your GPU and Ollama runs the chat model (no cloud keys). It writes `<name>.mp4` (H.264/AAC, loudness normalised, max 720p and 2:30) and `<name>.json`, and also makes `packed/<name>.zip` with both files at the root. `--clips clips` copies them into this folder right away. Setup, local-AI steps and all options are in the main [README](../README.md#-clip-packer-ai-cli-optional).
+This starts a wizard with simple questions (video, local or cloud AI, part to keep, folders). Or run `npm run pack -- path/to/video.mp4 --clips clips` with flags. The packer needs `ffmpeg` and a Deepgram key (`DEEPGRAM_API_KEY`); an optional LLM key (`PACK_LLM_KEY`) adds the AI best-part pick, title, tagline and emoji. To keep everything local, add `--local`: WhisperX does speech-to-text on your GPU and Ollama runs the chat model (no cloud keys). It writes `<name>.mp4` (H.264/AAC, loudness normalised, max 720p and 2:30) and `<name>.json`, and also makes `packed/<name>.zip` with both files at the root. `--clips clips` copies them into this folder right away. Setup, local-AI steps and all options are in the main [README](../README.md#-clip-packer-ai-cli-optional).
 
 ## Docker
 

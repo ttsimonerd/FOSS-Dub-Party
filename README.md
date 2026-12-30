@@ -21,16 +21,16 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 ## ✨ Features
 
 - **Gartic Phone-style rooms** — 4-letter party code, invite link, 2–8 players (+ spectators), public lobby, and ⚡ Quick Match.
-- **Your own video clips from a folder** — drop `.mp4` / `.webm` / `.m4v` files into `clips/`; Dub Party finds them automatically. When you open a new video in the Clip Maker, it **finds the talk parts** from the audio (lightweight ffmpeg analysis, no AI) and fills the lines for you; you fix the timings and add text only if you want subtitles.
-- **Listen, then record (waveform + pitch guide)** — video on top, an optional line caption, a pink **reference waveform and pitch line** to copy, and your live mic waveform drawn on top in cyan with an input level meter. Hit *🎧 Listen & record*: the original line plays once in your headphones, then the mic opens on cue and you copy its shape with your voice. *🎙 Record silently* skips the listen step if you prefer a silent guide.
+- **Your own video clips from a folder** — drop `.mp4` / `.webm` / `.m4v` files into `clips/`; Dub Party finds them automatically. When you open a new video in the Clip Maker, it **finds the talk parts** from the audio (lightweight ffmpeg analysis, no AI) and fills the lines for you; you fix the timings. Clips are timing only — there are no captions.
+- **Listen, then record (waveform + pitch guide)** — video on top, a pink **reference waveform and pitch line** to copy, and your live mic waveform drawn on top in cyan with an input level meter. Hit *🎧 Listen & record*: the original line plays once in your headphones, then the mic opens on cue and you copy its shape with your voice. *🎙 Record silently* skips the listen step if you prefer a silent guide.
 - **Optional Discord login & bot** — log in with Discord to play with your **server nickname and avatar**, or run `/dub` in a voice channel so the bot opens a room and posts the join link with everyone's seats reserved.
 - **Free-for-all lines** — every active player sees every line and can record any of them. No characters, roles or casting. Late joiners watch the current round as spectators.
 - **Green room + Reaction Duel mini-game** — finished players chat, spam emoji, and play a reflex mini-game while the others record.
-- **Synced premiere** — one cut of the dub plays on every screen at the same time, with subtitles, a "now speaking" panel, and keyboard emoji reactions (keys 1–5).
+- **Synced premiere** — one cut of the dub plays on every screen at the same time, with a "now speaking" panel and keyboard emoji reactions (keys 1–5).
 - **Voting & results** — Best Voice, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, a **WAV download** of the full cut, a **dubbed video (MP4) download** mixed on the server with ffmpeg, and a **PNG share card** with the clip title and winners. Your games played, Best Voice wins, best Dub Score and win streak stay in your browser and show on the home page.
 - **Solo run** — voice every line yourself, then watch your own premiere and chase a 100 Dub Score.
 - **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
-- **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI writes clean subtitles, picks the best part of long videos, writes the title/tagline/emoji, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
+- **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI picks the best part of long videos, writes the title/tagline/emoji, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
 - **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, noise processing presets, and mic test.
 - **In Turns mode** — one player records at a time in turn order instead of all at once.
 - **Five themes + reduced motion** — pick **Studio Night** (default), **Daylight**, **Ocean**, **Ember** or **Cinema** in the profile popup (click your name at the top of the home page or a room). The same popup has a **Reduce motion** switch. Choices are saved in your browser and applied before the first paint, so there is no flash. The waveform guide board follows the theme; the pink waveform, orange pitch line and cyan live mic stay the same.
@@ -203,7 +203,7 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=20
 
 1. **Open a room** — pick a stage name and emoji, then *Host a party* (share the 4-letter code or link), *Join with a code*, *Find a party*, *Quick match*, or *Solo run*.
 2. **Pick a clip & share the mic** — choose from the clip library (or a community clip). Every active player sees every line and can record any of them. Friends who join after the round starts watch, chat and vote. In Turns mode, players get one turn each.
-3. **Listen, then record** — pick any line and see the video, the line caption (if the clip has text), and a **waveform + pitch guide** for that line. Hit *🎧 Listen & record*: the original line plays once, then the mic opens on cue and you copy the pink reference shape with your voice while your mic draws on top in cyan, next to an input level meter. Record your take over the same window. *🎙 Record silently* opens the mic on cue over the silent shape guide instead. The first take on a line is starred. You can retake and ★ star your best take; only one take per line plays at the premiere, across all players. When every line has a take, hit **Finish my takes**. In In Turns mode, you can finish after at least one take.
+3. **Listen, then record** — pick any line and see the video and a **waveform + pitch guide** for that line. Hit *🎧 Listen & record*: the original line plays once, then the mic opens on cue and you copy the pink reference shape with your voice while your mic draws on top in cyan, next to an input level meter. Record your take over the same window. *🎙 Record silently* opens the mic on cue over the silent shape guide instead. The first take on a line is starred. You can retake and ★ star your best take; only one take per line plays at the premiere, across all players. When every line has a take, hit **Finish my takes**. In In Turns mode, you can finish after at least one take.
 4. **Green room** — while others finish, chat, send emoji bursts, or start a **Reaction Duel**: tap as soon as the button turns green. Tapping early is a false start.
 5. **Premiere** — the whole room watches one cut in sync. Use keys `1`–`5` for flying emoji reactions.
 6. **Vote** — vote for **Best Voice** (not yourself). Voting closes automatically when everyone has voted (or after 90 seconds); the host can close it early. Solo runs skip voting.
@@ -228,9 +228,9 @@ Open **Clip Maker** from the home page (`/maker`).
 1. Drop video files (`.mp4` H.264, `.webm`, `.m4v`) into the `clips/` folder on the server — in Docker that is the mounted `./clips` host folder. No restart is needed: the folder is scanned on every request.
 2. In Clip Maker, the **Clips folder** list shows every video. A video without a script is marked *needs a script*.
 3. Press **Add script** / **Edit script** on a video. The editor loads the video from `/clips/<file>`.
-4. **Talk parts are found for you** — when a video has no script yet, the server reads its audio with ffmpeg and fills the Lines list with the parts where someone talks. Every line has **no text** by default (text is optional, for subtitles). This is a simple loudness check, not AI: loud music or sound effects can trigger extra lines, so fix the timings by hand. Press *🔍 Find talk parts* any time to detect again (it replaces the current lines after a confirm).
+4. **Talk parts are found for you** — when a video has no script yet, the server reads its audio with ffmpeg and fills the Lines list with the parts where someone talks. This is a simple loudness check, not AI: loud music or sound effects can trigger extra lines, so fix the timings by hand. Press *🔍 Find talk parts* any time to detect again (it replaces the current lines after a confirm).
 5. **Add details** — title, emoji, optional tagline.
-6. **Fix the lines** — play/scrub the video, hit *Add line at …*, drag a line on the timeline or use *Set line start* / *Set line end* (or the number fields), and type what the line says **only if you want subtitles**. The timeline bar shows every timed line.
+6. **Fix the lines** — play/scrub the video, hit *Add line at …*, drag a line on the timeline or use *Set line start* / *Set line end* (or the number fields). The timeline bar shows every timed line.
 7. **Save script to clips folder** — writes `clips/<name>.json` next to the video (title, emoji, optional tagline, timed lines). The clip is immediately playable in every party on this server. `clips/README.md` documents the JSON format if you prefer to write it by hand.
 
 ### Uploaded community clips
@@ -246,7 +246,7 @@ Only upload videos you have the right to share. Keep it friendly.
 
 - **Without a backing file**, the premiere keeps the video's own audio. It plays the clip's original voices and background between lines and for every line that has no take; under a line where someone recorded a take, the video audio is lowered automatically so the dub take sits on top.
 - **With a backing file**, the premiere plays your own background track instead and keeps the video muted. Put it in `clips/` next to the video with the same name plus `.backing`, for example `my-scene.mp4` + `my-scene.backing.mp3` (also `.wav`, `.ogg`, `.m4a`, `.aac`, `.opus`, `.flac`). Dub takes mix over the track; unrecorded lines just play the track.
-- **Text is optional** — a line with only `start` and `end` is valid. Players listen to the original line and record over it; the premiere subtitles show `♪ ♪` for lines without text.
+- **No captions** — a line needs only `start` and `end`. Players listen to the original line and record their own take blind. Old scripts with a `text` field still load and play; the text is ignored (and dropped the next time Clip Maker saves them).
 
 Auto talk-part detection and the results-screen MP4 download use `ffmpeg`. The Docker image already includes it; for local runs install ffmpeg or set `FFMPEG_PATH` (see `.env.example`).
 
@@ -273,7 +273,7 @@ It runs outside the server (the Pi and the Docker image do not need it). It uses
 1. **Reads the audio** with ffmpeg (mono 16 kHz: small MP3 for Deepgram, lossless WAV for WhisperX).
 2. **Transcribes** with Deepgram, or locally with WhisperX (word-level timings).
 3. **Picks the best part** — if the video is longer than 2:30 (or you pass `--cut`), the AI picks the most entertaining self-contained exchange of about 90 seconds. Cut it yourself with `--start` / `--end`. Without an LLM it keeps the busiest speech window.
-4. **Writes the script** — natural timed lines (at most 40 lines) with word-accurate timings, plus an AI title, tagline, emoji and cleaned subtitles. Without an LLM it uses the filename for the title and the transcript for the lines.
+4. **Writes the script** — natural timed lines (at most 40 lines) with word-accurate timings from the transcript, plus a title, tagline and emoji (AI-written when an LLM is configured, otherwise simple defaults). No captions are stored: players dub blind.
 5. **Makes the video game-ready** — H.264 MP4 (max 1280×720, even dimensions, `faststart`) with AAC stereo audio normalised to −16 LUFS, at most 2:30 long and under 120 MB. The original voices and background stay in the clip audio, so unrecorded lines keep the original sound at the premiere.
 6. **Packs it** into:
 

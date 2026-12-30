@@ -18,10 +18,10 @@ type FolderVideo = {
     emoji: string;
     tagline: string;
     duration: number;
-    lines: Array<{ text: string; start: number; end: number }>;
+    lines: Array<{ start: number; end: number }>;
   } | null;
 };
-type DraftLine = { key: string; text: string; start: number; end: number };
+type DraftLine = { key: string; start: number; end: number };
 type Segment = { start: number; end: number };
 
 const MAX_DURATION = 150; // 2:30 like a good party clip
@@ -104,14 +104,14 @@ export function Maker({ navigate, profile }: Props) {
     };
   }
 
-  /** Fill the Lines list from detected talk parts. Text stays optional. */
+  /** Fill the Lines list from detected talk parts. */
   function applyDetected(segments: Segment[], force = false): number {
     if (!segments.length) return 0;
-    if (!force && linesRef.current.some((l) => l.text.trim())) return 0;
+    if (!force && linesRef.current.length > 1) return 0;
     const mapped: DraftLine[] = segments.slice(0, 40).map((s) => {
       const start = round5(Math.max(0, Math.min(MAX_DURATION - 0.3, s.start)));
       const end = round5(Math.min(MAX_DURATION, Math.max(start + 0.3, s.end)));
-      return { key: nextKey(), text: '', start, end };
+      return { key: nextKey(), start, end };
     });
     setLines(mapped);
     setActiveKey(null);
@@ -216,7 +216,7 @@ export function Maker({ navigate, profile }: Props) {
     setDetecting(true);
     if (!title) setTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
     if (!lines.length) {
-      setLines([{ key: nextKey(), text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+      setLines([{ key: nextKey(), start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
       setActiveKey(null);
     }
     toast('Video loaded! Uploading it and finding the talk parts…', 'ok');
@@ -230,7 +230,7 @@ export function Maker({ navigate, profile }: Props) {
         const data = await requestSegments(`/api/uploads/${encodeURIComponent(name)}/segments`);
         if (videoUrlRef.current !== url) return;
         const count = applyDetected(data.segments);
-        if (count) toast(`Found ${count} talk parts. Fix the timing and type the words if you like.`, 'ok');
+        if (count) toast(`Found ${count} talk parts. Fix the timing if you like.`, 'ok');
         else if (!data.segments.length) toast(data.reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
       } catch (err) {
         if (videoUrlRef.current !== url) return;
@@ -263,21 +263,14 @@ export function Maker({ navigate, profile }: Props) {
       setTitle(script.title);
       setEmoji(script.emoji || '🎬');
       setTagline(script.tagline || '');
-      setLines(
-        script.lines.map((l) => ({
-          key: nextKey(),
-          text: l.text,
-          start: l.start,
-          end: l.end,
-        })),
-      );
+      setLines(script.lines.map((l) => ({ key: nextKey(), start: l.start, end: l.end })));
       setActiveKey(null);
       toast(`Editing “${file.title}”. Mark its lines and save the script.`, 'info');
     } else {
       setTitle(file.name.slice(0, 60));
       setEmoji('🎬');
       setTagline('');
-      setLines([{ key: nextKey(), text: '', start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
+      setLines([{ key: nextKey(), start: 0, end: Math.min(2.5, Math.max(1, duration - 0.2)) }]);
       setActiveKey(null);
       setDetecting(true);
       toast(`Editing “${file.title}”. Finding the talk parts…`, 'info');
@@ -287,7 +280,7 @@ export function Maker({ navigate, profile }: Props) {
           const data = await requestSegments(`/api/library/${encodeURIComponent(file.filename)}/segments`);
           if (videoUrlRef.current !== vid) return;
           const count = applyDetected(data.segments);
-          if (count) toast(`Found ${count} talk parts. Fix the timing and type the words if you like.`, 'ok');
+          if (count) toast(`Found ${count} talk parts. Fix the timing if you like.`, 'ok');
           else if (!data.segments.length) toast(data.reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
         } catch (err) {
           if (videoUrlRef.current !== vid) return;
@@ -303,7 +296,7 @@ export function Maker({ navigate, profile }: Props) {
   const changeVideo = () => {
     if (video) {
       // Always clear the old title, lines and upload state so a new video never inherits them.
-      const dirty = title.trim() !== '' || lines.some((l) => l.text.trim() !== '');
+      const dirty = title.trim() !== '' || lines.length > 0;
       if (dirty && !window.confirm('Change the video? Your current title and lines will be cleared.')) return;
       resetAll();
     }
@@ -335,7 +328,7 @@ export function Maker({ navigate, profile }: Props) {
     }
     const start = round5(Math.min(Math.max(0, videoTime), Math.max(0, video.duration - 0.6)));
     const key = nextKey();
-    setLines((prev) => [...prev, { key, text: '', start, end: Math.min(video.duration, round5(start + 2.5)) }]);
+    setLines((prev) => [...prev, { key, start, end: Math.min(video.duration, round5(start + 2.5)) }]);
     setActiveKey(key);
   };
 
@@ -408,10 +401,10 @@ export function Maker({ navigate, profile }: Props) {
         toast(reason === 'no-audio' ? 'This video has no audio track — add lines by hand.' : 'No talk parts found — add lines by hand.', 'info');
         return;
       }
-      if (linesRef.current.length && !window.confirm('Replace the current lines with the talk parts found in the audio? Any text you typed will be lost.')) return;
+      if (linesRef.current.length && !window.confirm('Replace the current lines with the talk parts found in the audio?')) return;
       if (videoUrlRef.current !== video.url) return;
       const count = applyDetected(segments, true);
-      if (count) toast(`Found ${count} talk parts. Fix the timing and type the words if you like.`, 'ok');
+      if (count) toast(`Found ${count} talk parts. Fix the timing if you like.`, 'ok');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not find the talk parts. Add lines by hand.', 'err');
     } finally {
@@ -439,13 +432,7 @@ export function Maker({ navigate, profile }: Props) {
     if (!video || saving) return;
     setSaving(true);
     try {
-      const linesPayload = [...lines]
-        .sort((a, b) => a.start - b.start)
-        .map((l) => ({
-          text: l.text.trim(),
-          start: l.start,
-          end: l.end,
-        }));
+      const linesPayload = [...lines].sort((a, b) => a.start - b.start).map((l) => ({ start: l.start, end: l.end }));
       let res: Response;
       if (video.filename) {
         // Folder clip: save only the script next to the video (clips/<name>.json).
@@ -846,9 +833,6 @@ export function Maker({ navigate, profile }: Props) {
               </div>
               {!video && <p className="small muted">Load a video first, then add lines and mark when each one starts and ends.</p>}
               {video && lines.length === 0 && <p className="small muted">No lines yet. Add one at the playhead!</p>}
-              {video && lines.length > 0 && !lines.some((l) => l.text.trim()) && (
-                <p className="small muted">Talk parts found from the audio. Text is optional — players hear the original line before they record.</p>
-              )}
               <div className="draft-lines">
                 {lines.map((l, i) => {
                   const isActive = l.key === activeKey;
@@ -916,44 +900,35 @@ export function Maker({ navigate, profile }: Props) {
                           ✕
                         </button>
                       </div>
-                      <div className="draft-line-bottom">
-                        <input
-                          value={l.text}
-                          maxLength={180}
-                          placeholder="What does this line say? (optional)"
-                          aria-label={`Line ${i + 1} text`}
-                          onChange={(e) => updateLine(l.key, { text: e.target.value })}
-                        />
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              markStart(l.key);
-                            }}
-                          >
-                            ⬅ Start @ {videoTime.toFixed(1)}s
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              markEnd(l.key);
-                            }}
-                          >
-                            End @ {videoTime.toFixed(1)}s ➡
-                          </button>
-                        </div>
+                      <div className="btn-row wrap">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            markStart(l.key);
+                          }}
+                        >
+                          ⬅ Start @ {videoTime.toFixed(1)}s
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            markEnd(l.key);
+                          }}
+                        >
+                          End @ {videoTime.toFixed(1)}s ➡
+                        </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
               <p className="small muted">
-                Lines play in start-time order. Keep each line short enough to fit its timing window — players get a lead-in and must finish by the end cue.
-                Text is optional: leave it empty and the player just listens to the original line before recording.
+                Lines play in start-time order. Keep each line short enough to fit its timing window — players get a lead-in and must finish by the end cue. Clips
+                have no captions: players hear the original line and record their own take.
               </p>
             </section>
 

@@ -447,10 +447,6 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
             title: 'Sandwich Standoff',
             tagline: 'One sandwich, two suspects',
             emoji: '🥪',
-            lines: [
-              { i: 0, text: 'Give it back!' },
-              { i: 1, text: 'Never!' },
-            ],
           };
         }
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -523,7 +519,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   // Cut is lines 2..3: 4.0-0.35 = 3.65 to 6.2+0.5 = 6.7 -> about 3.05 s.
   assert.ok(Math.abs(mediaDuration - 3.05) < 0.35, `duration ${mediaDuration}`);
 
-  // Script JSON matches the game format and the AI's metadata + cleaned lines.
+  // Script JSON matches the game format: timed lines only (no captions) plus the AI's metadata.
   const script = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
   assert.equal(script.title, 'Sandwich Standoff');
   assert.equal(script.tagline, 'One sandwich, two suspects');
@@ -531,8 +527,7 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   assert.ok(Math.abs(script.duration - mediaDuration) < 0.05);
   assert.equal('characters' in script, false);
   assert.equal(script.lines.length, 2);
-  assert.deepEqual(script.lines.map((l) => l.text), ['Give it back!', 'Never!']);
-  for (const l of script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start', 'text']);
+  for (const l of script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start']);
   // Shifted to the cut start (~0.35 s for "Give it back!").
   assert.ok(script.lines[0].start >= 0.2 && script.lines[0].start <= 0.5, `first start ${script.lines[0].start}`);
   assert.ok(script.lines[0].end > 1.2 && script.lines[0].end < 1.7);
@@ -542,7 +537,6 @@ test('CLI packs a video end-to-end with mock Deepgram and LLM servers', async (t
   assert.ok(script.title.length <= 60 && script.tagline.length <= 90);
   assert.ok(script.lines.length >= 1 && script.lines.length <= 40);
   for (const l of script.lines) {
-    assert.ok(l.text.length <= 180);
     assert.ok(l.start >= 0 && l.end <= script.duration && l.start < l.end);
   }
 
@@ -683,10 +677,6 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
               title: 'Local Sandwich',
               tagline: 'No cloud was harmed',
               emoji: '🏠',
-              lines: [
-                { i: 0, text: 'Give it back!' },
-                { i: 1, text: 'Never!' },
-              ],
             };
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(
@@ -756,8 +746,8 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   assert.equal(script.title, 'Local Sandwich');
   assert.equal(script.emoji, '🏠');
   assert.equal('characters' in script, false);
-  assert.deepEqual(script.lines.map((l) => l.text), ['Give it back!', 'Never!']);
-  for (const l of script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start', 'text']);
+  assert.equal(script.lines.length, 2);
+  for (const l of script.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start'], 'packed scripts have no captions');
   assert.ok(script.lines[0].start >= 0.2 && script.lines[0].start <= 0.5);
   assert.ok(script.duration > 2.7 && script.duration < 3.4, `duration ${script.duration}`);
 
@@ -783,7 +773,7 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   assert.equal(requests.chat, 2, '--no-llm must not call the LLM');
   const script2 = JSON.parse(fs.readFileSync(path.join(out2, 'local-scene', 'local-scene.json'), 'utf8'));
   assert.equal('characters' in script2, false);
-  assert.deepEqual(Object.keys(script2.lines[0]).sort(), ['end', 'start', 'text']);
+  assert.deepEqual(Object.keys(script2.lines[0]).sort(), ['end', 'start']);
 
   // Wizard mode: same result through step-by-step questions (piped answers).
   fs.rmSync(argsFile, { force: true });
@@ -825,7 +815,8 @@ fs.writeFileSync(path.join(outDir, base + '.json'), ${JSON.stringify(wxJson)});
   const wizScript = JSON.parse(fs.readFileSync(path.join(wizardOut, 'local-sandwich', 'local-sandwich.json'), 'utf8'));
   assert.equal(wizScript.title, 'Local Sandwich');
   assert.equal('characters' in wizScript, false);
-  assert.deepEqual(wizScript.lines.map((l) => l.text), ['Give it back!', 'Never!']);
+  assert.equal(wizScript.lines.length, 2);
+  for (const l of wizScript.lines) assert.deepEqual(Object.keys(l).sort(), ['end', 'start']);
   assert.ok(wizScript.duration > 2.7 && wizScript.duration < 3.4, `wizard duration ${wizScript.duration}`);
 
   // Wizard stops cleanly when the input ends early.

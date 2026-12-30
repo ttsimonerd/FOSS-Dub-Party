@@ -133,6 +133,11 @@ async function main() {
     await ben.waitForSelector('.recorder');
     await ana.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await ben.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
+    // The fixture clip script still carries legacy caption text: it must load and record, but show no lyrics.
+    if (/You turned her against me/i.test(await ana.locator('.recorder').innerText())) {
+      throw new Error('the recorder shows caption text');
+    }
+    if ((await ana.locator('.recorder .line-text').count()) !== 0) throw new Error('the recorder still shows a caption box');
     await shot(ana, 'recorder-idle');
     await recordAllLines(ana);
     await ben.waitForFunction(() => {
@@ -152,7 +157,9 @@ async function main() {
     step('Premiere plays for both');
     await ana.waitForSelector('.premiere', { timeout: 12000 });
     await ben.waitForSelector('.premiere', { timeout: 12000 });
-    await ana.waitForSelector('.subtitle-bar', { timeout: 12000 });
+    await ana.waitForSelector('.premiere-live', { timeout: 12000 });
+    if ((await ana.locator('.premiere .subtitle-bar').count()) !== 0) throw new Error('the premiere still shows a subtitle bar');
+    if ((await ana.getByRole('button', { name: /^CC /i }).count()) !== 0) throw new Error('the premiere still has a CC toggle');
     await ana.waitForTimeout(4500);
     await shot(ana, 'premiere');
     await shot(ben, 'premiere-guest');
@@ -265,9 +272,11 @@ async function main() {
     await maker.waitForSelector('.maker-video-wrap video', { timeout: 10000 });
     await maker.fill('#clip-title', 'E2E Test Scene');
     await maker.getByRole('button', { name: /Add line at/i }).click();
-    const textInputs = maker.locator('.draft-line input[placeholder^="What does this line say?"]');
-    const count = await textInputs.count();
-    for (let i = 0; i < count; i++) await textInputs.nth(i).fill(`Line ${i + 1} written by the browser test.`);
+    const draftCount = await maker.locator('.draft-line').count();
+    if (draftCount < 2) throw new Error('Clip Maker did not add a second line');
+    if ((await maker.locator('.draft-line input:not([type="number"])').count()) !== 0) {
+      throw new Error('Clip Maker still shows a caption text field');
+    }
     await shot(maker, 'maker-filled');
     await maker.getByRole('button', { name: /Publish clip to the library/i }).click();
     await maker.waitForSelector('.success-card', { timeout: 15000 });
@@ -276,6 +285,9 @@ async function main() {
     const clips = await (await fetch(`${srv.base}/api/clips`)).json();
     if (clips.custom.length !== 1) throw new Error(`expected 1 custom clip, got ${clips.custom.length}`);
     if (!/^\/uploads\/[a-f0-9]{24}\.webm$/.test(clips.custom[0].videoUrl)) throw new Error('bad custom clip video url');
+    if (!clips.custom[0].lines.every((l) => Object.keys(l).sort().join(',') === 'end,start')) {
+      throw new Error('published clip still has caption text');
+    }
     const videoRes = await fetch(`${srv.base}${clips.custom[0].videoUrl}`);
     if (videoRes.status !== 200) throw new Error('uploaded video not served');
     done(`custom clip published: ${clips.custom[0].title} (${clips.custom[0].lines.length} line, ${clips.custom[0].duration}s)`);

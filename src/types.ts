@@ -1,5 +1,4 @@
 export type Line = {
-  text: string;
   start: number;
   end: number;
 };

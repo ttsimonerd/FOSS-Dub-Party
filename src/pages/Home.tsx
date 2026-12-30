@@ -430,7 +430,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               <span className="step-num">4</span>
               <div>
                 <h3>Premiere, vote, laugh</h3>
-                <p>The finished dub plays on every screen, in sync, with subtitles and emoji reactions on keys 1–5. Then the room votes Best Voice while Dub Score rates only your timing. Download the dub as a WAV or MP4, save a share card, and go again.</p>
+                <p>The finished dub plays on every screen, in sync, with a live “now speaking” panel and emoji reactions on keys 1–5. Then the room votes Best Voice while Dub Score rates only your timing. Download the dub as a WAV or MP4, save a share card, and go again.</p>
               </div>
             </li>
           </ol>

@@ -498,11 +498,6 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
           cover={room.settings.noPreview ? 'Blind take — no peeking' : undefined}
         />
         <div className="rec-line">
-          {line.text.trim() ? (
-            <p className="line-text">“{line.text}”</p>
-          ) : (
-            <p className="line-text muted">No text — listen to the original, then say your own take.</p>
-          )}
           <div className="line-time mono small muted">
             {line.start.toFixed(2)}s → {line.end.toFixed(2)}s · {lineDur.toFixed(1)}s
           </div>
@@ -602,7 +597,6 @@ export function Recorder({ room, me, isHost, mic, onOpenMicSettings }: Props) {
                 aria-selected={current.lineIndex === l.lineIndex}
                 className={cls('line-tab', current.lineIndex === l.lineIndex && 'is-active', has && 'has-take')}
                 disabled={busy}
-                title={l.line.text.trim() || 'No text — say your own take'}
                 onClick={() => selectLine(l.lineIndex)}
               >
                 <span className="line-tab-num">{has ? '✓' : l.lineIndex + 1}</span>

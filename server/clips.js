@@ -11,9 +11,10 @@ const BACKING_EXT = /\.(mp3|wav|ogg|m4a|aac|opus|flac)$/i;
  * Clip library store.
  *
  * Folder clips: every video (mp4 / webm / m4v) inside CLIPS_DIR is picked up
- * automatically. Its script (title, lines) lives next to it in a JSON
+ * automatically. Its script (title, line timings) lives next to it in a JSON
  * sidecar with the same base name, for example "my-scene.mp4" +
- * "my-scene.json". Sidecars are created/edited with the Clip Maker.
+ * "my-scene.json". Sidecars are created/edited with the Clip Maker. Legacy
+ * caption text and character fields in old files are ignored.
  *
  * Community clips: uploaded videos in <DATA_DIR>/uploads plus metadata in
  * <DATA_DIR>/clips.json.
@@ -25,10 +26,15 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
   const folderDir = path.resolve(clipsDir || process.env.CLIPS_DIR || path.join(import.meta.dirname, '..', 'clips'));
   fs.mkdirSync(folderDir, { recursive: true });
 
+  // Clips saved by older versions may still contain caption text and character fields; keep them playable without those.
+  function loadCustom(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.map(sanitizeStoredClip).filter(Boolean);
+  }
+
   let custom = [];
   try {
-    custom = JSON.parse(fs.readFileSync(clipsFile, 'utf8'));
-    if (!Array.isArray(custom)) custom = [];
+    custom = loadCustom(JSON.parse(fs.readFileSync(clipsFile, 'utf8')));
   } catch {
     custom = [];
   }
@@ -77,7 +83,7 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
             emoji: norm.clip.emoji,
             tagline: norm.clip.tagline || '',
             duration: norm.clip.duration,
-            lines: norm.clip.lines.map(({ text, start, end }) => ({ text, start, end })),
+            lines: norm.clip.lines.map(({ start, end }) => ({ start, end })),
           };
         }
       }
@@ -185,7 +191,7 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
       emoji: clip.emoji,
       tagline: clip.tagline || '',
       duration: clip.duration,
-      lines: clip.lines.map(({ text, start, end }) => ({ text, start, end })),
+      lines: clip.lines.map(({ start, end }) => ({ start, end })),
     };
     const target = path.join(folderDir, `${file.base}.json`);
     const tmp = `${target}.tmp`;
@@ -308,8 +314,7 @@ export function createClipStore(dataDir, { clipsDir } = {}) {
     pruneUploads,
     refresh() {
       try {
-        const fresh = JSON.parse(fs.readFileSync(clipsFile, 'utf8'));
-        if (Array.isArray(fresh)) custom = fresh;
+        custom = loadCustom(JSON.parse(fs.readFileSync(clipsFile, 'utf8')));
       } catch {
         /* keep the current list */
       }
@@ -327,14 +332,13 @@ function normalizeClipInput(input, { videoUrl, duration, id, builtin }) {
   }
   const lines = [];
   for (const raw of input.lines) {
-    // Text is optional: players can listen to the original line before recording.
-    const text = String(raw?.text || '').trim().slice(0, 180);
+    // Only the timing matters. Caption text and character fields in old clips or payloads are ignored.
     let start = Number(raw?.start);
     let end = Number(raw?.end);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     start = Math.max(0, Math.min(duration - 0.3, start));
     end = Math.max(start + 0.3, Math.min(duration, end));
-    lines.push({ text, start: round2(start), end: round2(end) });
+    lines.push({ start: round2(start), end: round2(end) });
   }
   if (lines.length < 1) return { error: 'Add at least one line with a start and end time.' };
   lines.sort((a, b) => a.start - b.start);
@@ -351,6 +355,32 @@ function normalizeClipInput(input, { videoUrl, duration, id, builtin }) {
       lines,
     },
   };
+}
+
+/** Normalise a community clip stored on disk by an older version. Drops caption text and legacy fields; keeps identity and timings. */
+function sanitizeStoredClip(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '');
+  const videoUrl = String(raw.videoUrl || '');
+  if (!id || !videoUrl) return null;
+  const lines = (Array.isArray(raw.lines) ? raw.lines : [])
+    .map((l) => ({ start: Number(l?.start), end: Number(l?.end) }))
+    .filter((l) => Number.isFinite(l.start) && Number.isFinite(l.end))
+    .sort((a, b) => a.start - b.start);
+  if (!lines.length) return null;
+  const clip = {
+    id,
+    builtin: false,
+    title: String(raw.title || '').trim().slice(0, 60) || 'Untitled clip',
+    tagline: String(raw.tagline || '').trim().slice(0, 90),
+    emoji: sanitizeEmoji(raw.emoji) || '🎬',
+    videoUrl,
+    duration: round2(Number(raw.duration) || 0),
+    lines,
+  };
+  if (Number.isFinite(Number(raw.createdAt))) clip.createdAt = Number(raw.createdAt);
+  if (typeof raw.ownerToken === 'string') clip.ownerToken = raw.ownerToken;
+  return clip;
 }
 
 function safeId(raw) {

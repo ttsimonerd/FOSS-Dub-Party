@@ -282,9 +282,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                 return (
                   <div key={l.lineIndex} className="my-take-row">
                     <div className="my-take-info">
-                      <span className="small muted">
-                        Line {l.lineIndex + 1} · {l.line.text.trim() ? `“${l.line.text.length > 64 ? `${l.line.text.slice(0, 64)}…` : l.line.text}”` : '♪ ♪'}
-                      </span>
+                      <span className="small muted">Line {l.lineIndex + 1}</span>
                     </div>
                     {take ? (
                       <>

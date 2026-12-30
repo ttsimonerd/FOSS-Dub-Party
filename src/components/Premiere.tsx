@@ -20,7 +20,6 @@ export function Premiere({ room, me, isHost }: Props) {
   const [time, setTime] = useState(0);
   const [countdown, setCountdown] = useState(0);
   const [missing, setMissing] = useState(0);
-  const [captions, setCaptions] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
@@ -173,9 +172,6 @@ export function Premiere({ room, me, isHost }: Props) {
           </h2>
         </div>
         <div className="btn-row wrap center">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCaptions((c) => !c)} aria-pressed={captions}>
-            CC {captions ? 'on' : 'off'}
-          </button>
           {isHost && (
             <button type="button" className="btn btn-sm" onClick={() => void act('premiere:skip', {}, 'Skipping ahead…')}>
               End premiere ⏭
@@ -222,16 +218,6 @@ export function Premiere({ room, me, isHost }: Props) {
               {formatTime(Math.min(clip.duration, time))} / {formatTime(clip.duration)}
             </span>
           </div>
-        )}
-      </div>
-
-      <div className="subtitle-bar" aria-live="polite">
-        {captions && activeLine ? (
-          <span>{activeLine.text.trim() ? `“${activeLine.text}”` : '♪ ♪'}</span>
-        ) : (
-          <span className="muted small">
-            {phase === 'playing' ? '♪ …' : phase === 'ended' ? 'Applause!' : 'Subtitles appear here when someone speaks.'}
-          </span>
         )}
       </div>
 

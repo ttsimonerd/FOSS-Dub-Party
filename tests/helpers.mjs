@@ -21,7 +21,7 @@ export function freePort() {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Scripts for the two test videos placed in the temporary clips folder. */
+/** Scripts for the two test videos placed in the temporary clips folder. The old `text` fields stay on purpose: legacy clip scripts must keep working and the server ignores captions. */
 export const FIXTURE_CLIPS = {
   'dungeon-intern': {
     title: 'Dungeon Intern',
