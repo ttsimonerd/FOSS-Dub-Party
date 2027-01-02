@@ -1,7 +1,7 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { LineGuideData } from '../lib/guide';
-import { estimatePitch, GUIDE_BUCKETS } from '../lib/guide';
-import { clamp } from '../lib/util';
+import { analyzeWaveform, GUIDE_BUCKETS, loadClipAudio } from '../lib/guide';
+import { clamp, cls } from '../lib/util';
 
 export type GuidePhase = 'idle' | 'listen' | 'leadin' | 'recording' | 'saving';
 
@@ -15,53 +15,119 @@ type Props = {
   progressRef: MutableRefObject<number>;
   lineDuration: number;
   compact?: boolean;
+  /** Saved take for this line; drawn as "Your take" over the original while idle. */
+  takeUrl?: string | null;
+  /** Mic offset in milliseconds, shown as the recording timing readout. */
+  micOffsetMs?: number;
+  /** Nudge the recording timing offset by a number of milliseconds (arrow buttons). */
+  onNudgeOffset?: (deltaMs: number) => void;
+  nudgeDisabled?: boolean;
+  /** Changes when the active line changes; clears the live take trace. */
+  lineKey?: string;
 };
 
 const W = 800;
-const H = 210;
-const PAD_X = 14;
-const BAND_RIGHT = 768;
-const WAVE_TOP = 18;
-const WAVE_BOTTOM = 104;
-const WAVE_MID = (WAVE_TOP + WAVE_BOTTOM) / 2;
-const WAVE_HALF = (WAVE_BOTTOM - WAVE_TOP) / 2;
-const PITCH_TOP = 132;
-const PITCH_BOTTOM = 198;
-const METER_X = 780;
-const METER_W = 14;
-const BAND_W = BAND_RIGHT - PAD_X;
+const H = 150;
+const PAD_X = 12;
+const PLOT_TOP = 26;
+const PLOT_BOTTOM = 142;
+const PLOT_MID = (PLOT_TOP + PLOT_BOTTOM) / 2;
+const PLOT_HALF = (PLOT_BOTTOM - PLOT_TOP) / 2 - 6;
+const WINDOW_PAD = 1; // seconds shown before the line start and after the line end
 
-const PINK = '#ff4fe0';
-const PINK_DEEP = '#e11d48';
-const CYAN = '#35d4f0';
-const YELLOW = '#ffd23f';
+const ORIGINAL = '#ff3fa8';
+const ORIGINAL_FILL = 'rgba(255,63,168,0.40)';
+const TAKE = '#6fe4ec';
+const TAKE_FILL = 'rgba(63,216,224,0.34)';
 
-type LiveFrame = { t: number; peak: number; pitch: number };
+type LiveFrame = { t: number; peak: number };
 
-function pitchToY(hz: number, min: number, max: number): number {
-  const lo = Math.log(min);
-  const hi = Math.log(max);
-  const f = clamp((Math.log(hz) - lo) / Math.max(0.0001, hi - lo), 0, 1);
-  return PITCH_BOTTOM - f * (PITCH_BOTTOM - PITCH_TOP);
+/** Scale the live microphone frames into GUIDE_BUCKETS buckets, relative to their own peak. */
+function framesToPeaks(frames: LiveFrame[], dur: number): Float32Array | null {
+  if (!frames.length) return null;
+  const N = GUIDE_BUCKETS;
+  const buckets = new Float32Array(N);
+  let max = 0;
+  for (const f of frames) {
+    const bi = Math.min(N - 1, Math.max(0, Math.floor((f.t / dur) * N)));
+    if (f.peak > buckets[bi]) buckets[bi] = f.peak;
+  }
+  for (let i = 0; i < N; i++) if (buckets[i] > max) max = buckets[i];
+  if (max <= 1e-4) return null;
+  for (let i = 0; i < N; i++) buckets[i] = clamp(buckets[i] / max, 0, 1);
+  return buckets;
+}
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, sec);
+  const whole = Math.floor(s);
+  const tenth = Math.floor((s - whole) * 10);
+  const mm = String(Math.floor(whole / 60)).padStart(2, '0');
+  const ss = String(whole % 60).padStart(2, '0');
+  return `${mm}:${ss}.${tenth}`;
 }
 
 /**
- * Waveform + pitch guide for one line (like the reference shape in dubbing
- * games): the original line stays silent; draw your voice over its shape.
- * Also shows a live microphone level meter.
+ * Choicer Voicer Studio-style overlap waveform: the original line in magenta
+ * and your voice (live or saved take) in teal on the same timeline, each
+ * scaled to its own peak. Both stay silent; copy the timing and shape.
  */
-export function LineGuide({ guide, loading, failed, analyser, phase, progressRef, lineDuration, compact }: Props) {
+export function LineGuide({
+  guide,
+  loading,
+  failed,
+  analyser,
+  phase,
+  progressRef,
+  lineDuration,
+  takeUrl,
+  micOffsetMs = 0,
+  onNudgeOffset,
+  nudgeDisabled,
+  lineKey,
+}: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef({ guide, loading, failed, analyser, phase, lineDuration });
   propsRef.current = { guide, loading, failed, analyser, phase, lineDuration };
 
   const liveRef = useRef<LiveFrame[]>([]);
+  const decodedRef = useRef<Float32Array | null>(null);
   const phaseSeenRef = useRef<GuidePhase>('idle');
-  const rollPeakRef = useRef(0.08);
   const waveBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const meterRef = useRef(0);
-  const lastPitchMsRef = useRef(0);
-  const livePitchRef = useRef(0);
+  const timeRef = useRef<HTMLSpanElement | null>(null);
+  const meterFillRef = useRef<HTMLElement | null>(null);
+
+  // Another line was selected: drop the previous line's live and saved take traces.
+  useEffect(() => {
+    liveRef.current = [];
+    decodedRef.current = null;
+  }, [lineKey]);
+
+  // Decode the saved take for this line so it draws over the original.
+  useEffect(() => {
+    let alive = true;
+    if (!takeUrl) {
+      decodedRef.current = null;
+      return;
+    }
+    void (async () => {
+      const buffer = await loadClipAudio(takeUrl);
+      if (!alive) return;
+      if (!buffer) {
+        decodedRef.current = null;
+        return;
+      }
+      try {
+        decodedRef.current = analyzeWaveform(buffer, 0, buffer.duration);
+      } catch {
+        decodedRef.current = null;
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [takeUrl]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -72,42 +138,31 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // The board and grid follow the active theme; the waveform colours do not.
-    const theme = { key: '', board: '#0d0f13', line: 'rgba(255,255,255,0.07)', soft: 'rgba(255,255,255,0.4)', text: 'rgba(255,255,255,0.55)' };
     let raf = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       const p = propsRef.current;
-      const themeKey = document.documentElement.dataset.theme || 'night';
-      if (theme.key !== themeKey) {
-        const cs = getComputedStyle(document.documentElement);
-        const pick = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
-        theme.key = themeKey;
-        theme.board = pick('--frame', '#0d0f13');
-        theme.line = pick('--line', 'rgba(255,255,255,0.07)');
-        theme.soft = pick('--muted', 'rgba(255,255,255,0.4)');
-        theme.text = pick('--ink-2', 'rgba(255,255,255,0.55)');
-      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
 
-      // A new take starts: clear live history and the loudness scale.
+      // A new take starts: clear the live trace.
       if (p.phase !== phaseSeenRef.current) {
-        if (p.phase === 'leadin') {
-          liveRef.current = [];
-          rollPeakRef.current = 0.08;
-        }
+        if (p.phase === 'leadin') liveRef.current = [];
         phaseSeenRef.current = p.phase;
       }
       const recording = p.phase === 'recording';
       const leadin = p.phase === 'leadin';
       const progress = progressRef.current;
       const dur = Math.max(0.2, p.lineDuration);
+      const windowDur = dur + 2 * WINDOW_PAD;
+      const span = W - PAD_X * 2;
+      const xOf = (t: number) => PAD_X + ((t + WINDOW_PAD) / windowDur) * span;
+      const x0 = xOf(0);
+      const x1 = xOf(dur);
 
       // ---------------------------------------------------- read microphone
       let peak = 0;
       let rms = 0;
-      let pitchHz = 0;
       if (p.analyser) {
         const size = p.analyser.fftSize;
         if (!waveBufRef.current || waveBufRef.current.length !== size) waveBufRef.current = new Float32Array(size);
@@ -121,13 +176,6 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
           sum += v * v;
         }
         rms = Math.sqrt(sum / size);
-        // Pitch is heavier to compute: about 12 times per second is plenty.
-        if (now - lastPitchMsRef.current > 80) {
-          lastPitchMsRef.current = now;
-          livePitchRef.current = estimatePitch(buf, p.analyser.context.sampleRate);
-        }
-        pitchHz = livePitchRef.current;
-        rollPeakRef.current = Math.max(peak, rollPeakRef.current * 0.995, 0.03);
       }
       const meter = p.analyser ? clamp((20 * Math.log10(Math.max(rms, 1e-6)) + 60) / 60, 0, 1) : 0;
       meterRef.current = meter > meterRef.current ? meter : meterRef.current * 0.9;
@@ -136,209 +184,221 @@ export function LineGuide({ guide, loading, failed, analyser, phase, progressRef
         const frames = liveRef.current;
         const t = Math.min(dur, progress);
         if (!frames.length || t - frames[frames.length - 1].t > 0.012) {
-          frames.push({ t, peak, pitch: pitchHz });
+          frames.push({ t, peak });
           if (frames.length > 4000) frames.splice(0, frames.length - 4000);
         }
       }
 
-      // ---------------------------------------------------- background frame
-      ctx.fillStyle = theme.board;
-      roundRect(ctx, 0.5, 0.5, W - 1, H - 1, 14);
+      // ---------------------------------------------------- plot box
+      ctx.fillStyle = '#05080b';
+      roundRect(ctx, 0.5, 0.5, W - 1, H - 1, 9);
       ctx.fill();
-      ctx.strokeStyle = theme.line;
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      // faint center line + band dividers
-      ctx.strokeStyle = theme.line;
+
+      // faint grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.035)';
       ctx.beginPath();
-      ctx.moveTo(PAD_X, WAVE_MID);
-      ctx.lineTo(BAND_RIGHT, WAVE_MID);
-      ctx.moveTo(PAD_X, PITCH_TOP - 8);
-      ctx.lineTo(BAND_RIGHT, PITCH_TOP - 8);
+      for (let t = -WINDOW_PAD; t <= dur + WINDOW_PAD + 1e-6; t += 0.5) {
+        const x = Math.round(xOf(t)) + 0.5;
+        ctx.moveTo(x, PLOT_TOP);
+        ctx.lineTo(x, PLOT_BOTTOM);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.beginPath();
+      for (const y of [PLOT_TOP, PLOT_MID, PLOT_BOTTOM]) {
+        ctx.moveTo(PAD_X, Math.round(y) + 0.5);
+        ctx.lineTo(W - PAD_X, Math.round(y) + 0.5);
+      }
       ctx.stroke();
 
-      // ---------------------------------------------------- labels
-      ctx.font = '700 10px Inter, system-ui, sans-serif';
+      // the line window: faint magenta bed with dashed start and end guides
+      ctx.fillStyle = 'rgba(255,63,168,0.05)';
+      ctx.fillRect(x0, PLOT_TOP, x1 - x0, PLOT_BOTTOM - PLOT_TOP);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,90,180,0.52)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x0) + 0.5, PLOT_TOP);
+      ctx.lineTo(Math.round(x0) + 0.5, PLOT_BOTTOM);
+      ctx.moveTo(Math.round(x1) + 0.5, PLOT_TOP);
+      ctx.lineTo(Math.round(x1) + 0.5, PLOT_BOTTOM);
+      ctx.stroke();
+      ctx.restore();
+
+      // axis labels: -1.0  0.0  line end  +1.0
+      ctx.font = '700 10px ui-monospace, Menlo, Consolas, monospace';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = 'rgba(255,155,234,0.85)';
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.textAlign = 'left';
-      ctx.fillText('ORIGINAL', PAD_X, 4);
-      ctx.fillStyle = theme.soft;
-      ctx.fillText('COPY THIS SHAPE', PAD_X + 62, 4);
-      ctx.fillStyle = 'rgba(53,212,240,0.9)';
+      ctx.fillText('-1.0', PAD_X + 2, 8);
+      ctx.textAlign = 'right';
+      ctx.fillText('+1.0', W - PAD_X - 2, 8);
       ctx.textAlign = 'center';
-      ctx.fillText('MIC', METER_X + METER_W / 2, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.78)';
+      ctx.fillText('0.0', x0, 8);
+      ctx.fillText(dur.toFixed(1), x1, 8);
 
       const g = p.guide;
       if (!g) {
-        ctx.fillStyle = theme.text;
-        ctx.font = '600 13px Inter, system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(120,200,212,0.82)';
+        ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(
-          p.failed ? 'Could not read the original audio — you can still record.' : p.loading ? 'Loading the original waveform…' : 'Waiting for the line…',
-          W / 2,
-          H / 2,
-        );
-        drawMeter(ctx, meterRef.current, p.analyser != null, theme.line);
-        drawPlayhead(ctx, leadin, recording, progress, dur);
+        const title = p.failed ? 'NO SIGNAL — COULD NOT READ ORIGINAL AUDIO' : p.loading ? 'LOADING ORIGINAL WAVEFORM…' : 'WAITING FOR THE LINE…';
+        ctx.fillText(title, W / 2, PLOT_MID - 6);
+        if (p.failed) {
+          ctx.fillStyle = 'rgba(255,255,255,0.42)';
+          ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
+          ctx.fillText('YOU CAN STILL RECORD', W / 2, PLOT_MID + 14);
+        }
+        updateReadouts(timeRef.current, meterFillRef.current, recording || leadin ? clamp(progress, 0, dur) : 0, meterRef.current, p.analyser != null);
+        drawPlayhead(ctx, leadin, recording, progress, dur, xOf);
         return;
       }
 
-      // ---------------------------------------------------- original waveform
-      const barW = Math.max(2, (BAND_W / GUIDE_BUCKETS) * 0.56);
-      const radii = Math.min(4, barW / 2);
-      ctx.save();
-      ctx.lineCap = 'round';
-      for (let b = 0; b < GUIDE_BUCKETS; b++) {
-        const h = Math.max(0, g.peaks[b]) * WAVE_HALF;
-        if (h < 0.8) continue;
-        const x = PAD_X + ((b + 0.5) / GUIDE_BUCKETS) * BAND_W;
-        // red drop shadow like the reference picture
-        ctx.fillStyle = 'rgba(225,29,72,0.55)';
-        roundRect(ctx, x - barW / 2, WAVE_MID - h + 4, barW, h * 2, radii);
-        ctx.fill();
-        ctx.fillStyle = PINK;
-        roundRect(ctx, x - barW / 2, WAVE_MID - h, barW, h * 2, radii);
-        ctx.fill();
-      }
-      ctx.restore();
+      // ---------------------------------------------------- original waveform (magenta)
+      drawWave(ctx, g.peaks, x0, x1, ORIGINAL_FILL, ORIGINAL, 'rgba(255,63,168,0.55)');
 
-      // ---------------------------------------------------- original pitch line
-      ctx.save();
-      ctx.strokeStyle = '#ffb86b';
-      ctx.lineWidth = 2.5;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      const bw = BAND_W / GUIDE_BUCKETS;
-      let penDown = false;
-      ctx.beginPath();
-      for (let b = 0; b < GUIDE_BUCKETS; b++) {
-        const hz = g.pitch[b];
-        if (hz <= 0) {
-          penDown = false;
-          continue;
-        }
-        const x = PAD_X + (b + 0.5) * bw;
-        const y = pitchToY(hz, g.pitchMin, g.pitchMax);
-        if (!penDown) {
-          ctx.moveTo(x, y);
-          penDown = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
+      // ---------------------------------------------------- your take (teal)
+      let takePeaks: Float32Array | null = null;
+      if (recording) {
+        takePeaks = framesToPeaks(liveRef.current, dur);
+      } else if (decodedRef.current) {
+        takePeaks = decodedRef.current;
+      } else if (liveRef.current.length) {
+        takePeaks = framesToPeaks(liveRef.current, dur);
       }
-      ctx.stroke();
-      ctx.restore();
-      if (!g.hasPitch) {
-        ctx.fillStyle = theme.soft;
-        ctx.font = '600 10px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'top';
-        ctx.fillText('no clear pitch in this line', BAND_RIGHT, PITCH_TOP - 9);
-      }
+      if (takePeaks) drawWave(ctx, takePeaks, x0, x1, TAKE_FILL, TAKE, 'rgba(63,216,224,0.55)');
 
-      // ---------------------------------------------------- live voice
-      const live = liveRef.current;
-      if (recording || live.length) {
-        // live loudness bars over the reference waveform
-        const livePeaks = new Float32Array(GUIDE_BUCKETS);
-        const livePitch = new Float32Array(GUIDE_BUCKETS);
-        let livePitchDrawn = false;
-        const scale = Math.max(rollPeakRef.current, 0.03);
-        for (const f of live) {
-          const bi = Math.min(GUIDE_BUCKETS - 1, Math.max(0, Math.floor((f.t / dur) * GUIDE_BUCKETS)));
-          const v = clamp(f.peak / scale, 0, 1.15);
-          if (v > livePeaks[bi]) livePeaks[bi] = v;
-          if (f.pitch > 0) {
-            livePitch[bi] = f.pitch;
-            livePitchDrawn = true;
-          }
-        }
-        ctx.save();
-        ctx.shadowColor = 'rgba(53,212,240,0.55)';
-        ctx.shadowBlur = 8;
-        ctx.fillStyle = CYAN;
-        for (let b = 0; b < GUIDE_BUCKETS; b++) {
-          const h = livePeaks[b] * WAVE_HALF;
-          if (h < 0.8) continue;
-          const x = PAD_X + ((b + 0.5) / GUIDE_BUCKETS) * BAND_W;
-          roundRect(ctx, x - barW * 0.3, WAVE_MID - h, barW * 0.6, h * 2, Math.min(3, barW * 0.3));
-          ctx.fill();
-        }
-        ctx.restore();
-        if (livePitchDrawn) {
-          ctx.save();
-          ctx.strokeStyle = CYAN;
-          ctx.lineWidth = 2.5;
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          let down = false;
-          for (let b = 0; b < GUIDE_BUCKETS; b++) {
-            const hz = livePitch[b];
-            if (hz <= 0) {
-              down = false;
-              continue;
-            }
-            const x = PAD_X + (b + 0.5) * bw;
-            const y = pitchToY(hz, g.pitchMin, g.pitchMax);
-            if (!down) {
-              ctx.moveTo(x, y);
-              down = true;
-            } else ctx.lineTo(x, y);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-      } else if (!recording && p.analyser && waveBufRef.current && !leadin) {
-        // Idle: a small live oscilloscope line so you can see the mic hears you.
-        const buf = waveBufRef.current;
-        const n = buf.length;
-        ctx.save();
-        ctx.strokeStyle = 'rgba(53,212,240,0.55)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        const points = 140;
-        for (let i = 0; i < points; i++) {
-          const idx = Math.floor((i / points) * n);
-          const x = PAD_X + (i / (points - 1)) * BAND_W;
-          const y = WAVE_MID + clamp(buf[idx] * 2.2, -1, 1) * (WAVE_HALF * 0.55);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-        ctx.restore();
-        if (pitchHz > 0) {
-          const x = BAND_RIGHT - 8;
-          const y = pitchToY(pitchHz, g.pitchMin, g.pitchMax);
-          ctx.fillStyle = CYAN;
-          ctx.beginPath();
-          ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      drawMeter(ctx, meterRef.current, p.analyser != null, theme.line);
-      drawPlayhead(ctx, leadin, recording, progress, dur);
-
-      if (p.phase === 'idle' && !compact) {
-        ctx.fillStyle = theme.soft;
-        ctx.font = '600 10px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText('Hit 🎧 Listen & record to hear the original, then copy its shape.', BAND_RIGHT, PITCH_BOTTOM + 8);
-      }
+      updateReadouts(timeRef.current, meterFillRef.current, recording || leadin ? clamp(progress, 0, dur) : 0, meterRef.current, p.analyser != null);
+      drawPlayhead(ctx, leadin, recording, progress, dur, xOf);
+      void now;
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [progressRef, compact]);
+  }, [progressRef]);
+
+  const windowSec = (Math.max(0.2, lineDuration) + 2 * WINDOW_PAD).toFixed(1);
+  const offsetText = micOffsetMs === 0 ? '0 ms' : `${micOffsetMs > 0 ? '+' : ''}${micOffsetMs} ms`;
 
   return (
-    <div className="line-guide">
-      <canvas ref={canvasRef} className="line-guide-canvas" role="img" aria-label="Original line waveform and pitch guide with live microphone waveform and level meter" />
+    <div className="cv-wave">
+      <div className="cv-wave-head">
+        <span className="cv-wave-title">Overlap waveform</span>
+        <span className="cv-legend is-original">
+          <i className="cv-swatch" aria-hidden="true" />
+          Original
+        </span>
+        <span className="cv-legend is-take">
+          <i className="cv-swatch" aria-hidden="true" />
+          Your take
+        </span>
+        <span className="cv-wave-window">
+          <b>{windowSec}s</b> window
+        </span>
+      </div>
+      <div className="line-guide">
+        <canvas
+          ref={canvasRef}
+          className="line-guide-canvas"
+          role="img"
+          aria-label={`Overlap waveform: original line and your take over a ${windowSec} second window, with a microphone level meter`}
+        />
+      </div>
+      <div className="cv-wave-foot">
+        <span className="cv-wave-live">
+          <i className={cls('cv-led', phase === 'recording' && 'is-live', phase === 'leadin' && 'is-leadin')} aria-hidden="true" />
+          <span ref={timeRef} className="cv-wave-time">
+            00:00.0
+          </span>
+        </span>
+        <span className="cv-wave-meter" aria-hidden="true">
+          <i ref={meterFillRef} />
+        </span>
+        <span className="cv-wave-offset">
+          <span>Recording timing</span>
+          {onNudgeOffset && (
+            <button
+              type="button"
+              className="cv-nudge"
+              onClick={() => onNudgeOffset(-25)}
+              disabled={nudgeDisabled || micOffsetMs <= -300}
+              aria-label="Move recording timing 25 milliseconds earlier"
+              title="Earlier by 25 ms"
+            >
+              ◀
+            </button>
+          )}
+          <b>{offsetText}</b>
+          {onNudgeOffset && (
+            <button
+              type="button"
+              className="cv-nudge"
+              onClick={() => onNudgeOffset(25)}
+              disabled={nudgeDisabled || micOffsetMs >= 300}
+              aria-label="Move recording timing 25 milliseconds later"
+              title="Later by 25 ms"
+            >
+              ▶
+            </button>
+          )}
+        </span>
+      </div>
     </div>
   );
+}
+
+function updateReadouts(
+  timeEl: HTMLSpanElement | null,
+  meterEl: HTMLElement | null,
+  seconds: number,
+  meter: number,
+  live: boolean,
+) {
+  if (timeEl) timeEl.textContent = formatClock(seconds);
+  if (meterEl) meterEl.style.width = live ? `${Math.round(clamp(meter, 0, 1) * 100)}%` : '0%';
+}
+
+function drawWave(
+  ctx: CanvasRenderingContext2D,
+  peaks: Float32Array,
+  x0: number,
+  x1: number,
+  fill: string,
+  stroke: string,
+  glow: string,
+) {
+  const N = peaks.length;
+  if (!N || x1 <= x0) return;
+  const span = x1 - x0;
+  const top: [number, number][] = [];
+  for (let b = 0; b < N; b++) {
+    const v = clamp(peaks[b], 0, 1);
+    top.push([x0 + ((b + 0.5) / N) * span, v * PLOT_HALF]);
+  }
+  ctx.save();
+  ctx.shadowColor = glow;
+  ctx.shadowBlur = 7;
+  ctx.beginPath();
+  ctx.moveTo(x0, PLOT_MID - top[0][1]);
+  for (const [x, h] of top) ctx.lineTo(x, PLOT_MID - h);
+  ctx.lineTo(x1, PLOT_MID - top[N - 1][1]);
+  ctx.lineTo(x1, PLOT_MID + top[N - 1][1]);
+  for (let i = N - 1; i >= 0; i--) ctx.lineTo(top[i][0], PLOT_MID + top[i][1]);
+  ctx.lineTo(x0, PLOT_MID + top[0][1]);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.4;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -356,42 +416,30 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-function drawMeter(ctx: CanvasRenderingContext2D, level: number, live: boolean, track: string) {
-  ctx.fillStyle = track;
-  roundRect(ctx, METER_X, WAVE_TOP, METER_W, PITCH_BOTTOM - WAVE_TOP, 7);
-  ctx.fill();
-  if (!live) return;
-  const h = Math.max(0, Math.min(1, level)) * (PITCH_BOTTOM - WAVE_TOP - 2);
-  if (h < 1) return;
-  const grad = ctx.createLinearGradient(0, PITCH_BOTTOM, 0, WAVE_TOP);
-  grad.addColorStop(0, '#4ade80');
-  grad.addColorStop(0.62, '#4ade80');
-  grad.addColorStop(0.82, YELLOW);
-  grad.addColorStop(1, '#ff4d5a');
-  ctx.fillStyle = grad;
-  roundRect(ctx, METER_X + 1, PITCH_BOTTOM - h, METER_W - 2, h, 6);
-  ctx.fill();
-}
-
-function drawPlayhead(ctx: CanvasRenderingContext2D, leadin: boolean, recording: boolean, progress: number, dur: number) {
+function drawPlayhead(
+  ctx: CanvasRenderingContext2D,
+  leadin: boolean,
+  recording: boolean,
+  progress: number,
+  dur: number,
+  xOf: (t: number) => number,
+) {
   if (!leadin && !recording) return;
-  ctx.save();
-  let x = PAD_X;
-  let color = YELLOW;
+  let x = xOf(0);
+  let color = '#ffb23f';
   if (recording && progress >= 0) {
-    x = PAD_X + clamp(progress / dur, 0, 1) * BAND_W;
+    x = xOf(clamp(progress, 0, dur));
     color = '#ffffff';
   }
+  ctx.save();
   ctx.strokeStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 6;
   ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(x, 10);
-  ctx.lineTo(x, PITCH_BOTTOM + 6);
+  ctx.moveTo(x, PLOT_TOP - 2);
+  ctx.lineTo(x, PLOT_BOTTOM + 2);
   ctx.stroke();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, 8, 4.5, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
 }

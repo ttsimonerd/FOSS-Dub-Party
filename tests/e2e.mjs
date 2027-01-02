@@ -48,7 +48,7 @@ async function newPlayer(browser, base, profile) {
   await context.grantPermissions(['microphone'], { origin: base });
   await context.addInitScript((p) => {
     localStorage.setItem('dubparty.profile', JSON.stringify(p));
-    localStorage.setItem('dubparty.mic', JSON.stringify({ deviceId: '', noise: 'off', micOffsetMs: 0 }));
+    localStorage.setItem('dubparty.mic', JSON.stringify({ deviceId: '', noise: 'off', micOffsetMs: 0, playOriginal: false }));
   }, profile);
   const page = await context.newPage();
   page.on('pageerror', (err) => console.error(`  [pageerror ${profile.name}]`, err.message));
@@ -125,7 +125,7 @@ async function main() {
     await ana.waitForTimeout(300);
     await shot(ana, 'lobby-host');
     await shot(ben, 'lobby-guest');
-    done('both in the lobby, all lines open');
+    done('both in the lobby');
 
     step('Host starts recording; both players record blind with the fake mic');
     await ana.locator('.start-bar .btn-big').click();
@@ -139,16 +139,19 @@ async function main() {
     }
     if ((await ana.locator('.recorder .line-text').count()) !== 0) throw new Error('the recorder still shows a caption box');
     await shot(ana, 'recorder-idle');
+    // Play original during recording toggle and the timing arrows work.
+    await ana.locator('.cv-original-toggle').click();
+    const offsetBefore = await ana.locator('.cv-wave-offset b').innerText();
+    await ana.locator('.cv-nudge').first().click();
+    const offsetAfter = await ana.locator('.cv-wave-offset b').innerText();
+    if (offsetBefore === offsetAfter) throw new Error('timing arrows did not change the offset');
+    await ana.locator('.cv-nudge').nth(1).click();
+    // Each player records only their own lines; no one records the other player's lines.
     await recordAllLines(ana);
-    await ben.waitForFunction(() => {
-      const btn = document.querySelector('.finish-bar .btn-big.btn-pink');
-      return btn && !btn.disabled;
-    }, null, { timeout: 15000 });
-    // Ben records one extra take on line 1; any player can record any line.
-    await ben.locator('.line-tab').nth(1).click();
-    await ben.locator('.record-actions .btn-yellow').click();
-    await ben.waitForFunction(() => document.querySelectorAll('.takes-card .take-row').length > 0, null, { timeout: 25000 });
-    done('all lines recorded');
+    await recordAllLines(ben);
+    await ana.waitForSelector('.finish-bar .btn-big.btn-pink:not([disabled])');
+    await ben.waitForSelector('.finish-bar .btn-big.btn-pink:not([disabled])');
+    done('all players recorded their own lines');
     await shot(ben, 'recorder-take');
     await ben.waitForTimeout(150);
     await shot(ana, 'recorder-done');
@@ -184,7 +187,12 @@ async function main() {
     await ana.locator('.results-extra').scrollIntoViewIfNeeded();
     await shot(ana, 'results-downloads');
     await shot(ben, 'results-guest');
-    done('results shown');
+    await ana.waitForFunction(
+      () => /Saved to My recordings|This dub is in My recordings/.test(document.querySelector('.saved-dub-note')?.textContent || ''),
+      null,
+      { timeout: 8000 },
+    );
+    done('results shown; dub saved to My recordings in the browser');
 
     step('Results share card downloads as a PNG and local stats are saved');
     {
@@ -216,8 +224,14 @@ async function main() {
       if (values[0] !== '1' || values[1] !== '1' || values[3] !== '🔥 1') {
         throw new Error(`home stats did not show the finished game: ${values.join(', ')}`);
       }
+      await home.getByRole('button', { name: /My recordings/i }).click();
+      await home.waitForSelector('.recording-row', { timeout: 5000 });
+      const recText = await home.locator('.recording-row').first().innerText();
+      if (!/Dungeon Intern/.test(recText)) throw new Error(`saved recording does not show the clip title: ${recText.slice(0, 80)}`);
+      await shot(home, 'home-recordings');
+      await home.keyboard.press('Escape');
       await home.close();
-      done(`share card ${cardW}x${cardH} PNG, local stats saved and shown on home`);
+      done(`share card ${cardW}x${cardH} PNG, local stats saved and shown on home, dub listed in My recordings`);
     }
 
     step('Next round returns to the lobby');

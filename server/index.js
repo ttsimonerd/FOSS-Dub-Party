@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,6 +19,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_UPLOAD_BYTES = 120 * 1024 * 1024;
 const PUBLIC_URL = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const HTTPS_KEY = process.env.HTTPS_KEY || '';
+const HTTPS_CERT = process.env.HTTPS_CERT || '';
+const USE_HTTPS = !!(HTTPS_KEY && HTTPS_CERT);
+const SCHEME = USE_HTTPS ? 'https' : 'http';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -29,7 +34,19 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
 
-const server = http.createServer(app);
+let server;
+if (USE_HTTPS) {
+  let tls;
+  try {
+    tls = { key: fs.readFileSync(HTTPS_KEY), cert: fs.readFileSync(HTTPS_CERT) };
+  } catch (err) {
+    console.error('[server] could not read HTTPS_KEY / HTTPS_CERT:', err?.message || err);
+    process.exit(1);
+  }
+  server = https.createServer(tls, app);
+} else {
+  server = http.createServer(app);
+}
 const io = new Server(server, {
   maxHttpBufferSize: 5 * 1024 * 1024,
   pingInterval: 20_000,
@@ -319,7 +336,7 @@ app.use((err, _req, res, _next) => {
 
 server.listen(PORT, HOST, () => {
   const { builtin, custom } = clipStore.list();
-  console.log(`\n  🎙️  Dub Party server running at http://localhost:${PORT}`);
+  console.log(`\n  🎙️  Dub Party server running at ${SCHEME}://localhost:${PORT}`);
   console.log(`      Data directory: ${DATA_DIR}`);
   console.log(`      Clips folder: ${clipStore.folderDir} (${builtin.length} ready) · Community clips: ${custom.length}`);
   console.log(`      Discord login: ${discordAuth.enabled ? 'on' : 'off (set DISCORD_CLIENT_ID + DISCORD_CLIENT_SECRET)'} · Bot: ${discordAuth.botToken ? 'on' : 'off'}\n`);
@@ -328,8 +345,9 @@ server.listen(PORT, HOST, () => {
       token: discordAuth.botToken,
       clientId: process.env.DISCORD_CLIENT_ID || '',
       guildId: process.env.DISCORD_GUILD_ID || '',
-      internalUrl: process.env.INTERNAL_URL || `http://127.0.0.1:${PORT}`,
-      publicUrl: PUBLIC_URL || `http://localhost:${PORT}`,
+      internalUrl: process.env.INTERNAL_URL || `${SCHEME}://127.0.0.1:${PORT}`,
+      publicUrl: PUBLIC_URL || `${SCHEME}://localhost:${PORT}`,
+      allowSelfSignedInternal: USE_HTTPS && !process.env.INTERNAL_URL,
     });
   }
 });

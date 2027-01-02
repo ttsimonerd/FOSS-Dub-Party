@@ -210,10 +210,13 @@ export class Peer {
   }
 }
 
-/** Upload one fake take for selected lines (default: every line). */
+/** Upload one fake take for selected parts (default: every part assigned to this player). */
 export async function uploadOwnTakes(peer, state, playerId, { size = 320, indices = null } = {}) {
   const uploaded = [];
-  const list = indices || state.clip.lines.map((_, idx) => idx);
+  const mine = Array.isArray(state.parts)
+    ? state.parts.map((p, idx) => (p.ownerId === playerId ? idx : -1)).filter((idx) => idx >= 0)
+    : null;
+  const list = indices || (mine && mine.length ? mine : state.clip.lines.map((_, idx) => idx));
   for (const idx of list) {
     const res = await peer.ok('take:upload', {
       lineIndex: idx,

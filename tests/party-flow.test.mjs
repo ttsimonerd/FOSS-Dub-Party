@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, Peer, uploadOwnTakes, sleep } from './helpers.mjs';
 
-test('two-player party: free-for-all takes, global starring, single premiere, voting, results, next round', async (t) => {
+test('two-player party: each player gets own lines, single premiere, voting, results, next round', async (t) => {
   const srv = await startServer();
   const a = new Peer(srv.base);
   const b = new Peer(srv.base);
@@ -49,15 +49,26 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
   await a.ok('room:startRecording');
   st = await a.waitFor((s) => s.phase === 'recording', 'recording phase');
 
-  // Ana records three lines; Ben can record any line, including one Ana already recorded.
-  const mineA = await uploadOwnTakes(a, st, A, { indices: [0, 1, 2] });
-  assert.equal(mineA.length, 3);
-  st = await a.waitFor((s) => s.takes.length === 3, 'ana takes');
-  const line0First = st.takes.find((tk) => tk.lineIndex === 0);
-  assert.equal(line0First.starred, true, 'first take on a line is starred');
+  // Every player gets their own lines for the round.
+  assert.ok(Array.isArray(st.parts) && st.parts.length === 5, 'five line parts assigned');
+  const partsOf = (pid) => st.parts.map((p, i) => (p.ownerId === pid ? i : -1)).filter((i) => i >= 0);
+  const aParts = partsOf(A);
+  const bParts = partsOf(B);
+  assert.ok(aParts.length >= 1 && bParts.length >= 1, 'both players get lines');
+  assert.equal(aParts.length + bParts.length, 5, 'every line has one owner');
+  assert.equal(aParts.some((i) => bParts.includes(i)), false, 'players never share a line');
 
-  const bLine0 = await b.ok('take:upload', {
-    lineIndex: 0,
+  // Ana records all her lines.
+  const mineA = await uploadOwnTakes(a, st, A);
+  assert.equal(mineA.length, aParts.length);
+  st = await a.waitFor((s) => s.takes.length === aParts.length, 'ana takes');
+  assert.ok(mineA.every((t) => aParts.includes(t.idx)), 'Ana only records her own lines');
+  const aFirst = st.takes.find((tk) => tk.lineIndex === aParts[0]);
+  assert.equal(aFirst.starred, true, 'first take on a line is starred');
+
+  // Ben cannot record one of Ana's lines.
+  const stolen = await b.call('take:upload', {
+    lineIndex: aParts[0],
     mime: 'audio/webm',
     buffer: new Uint8Array(320).fill(5),
     durationMs: 1500,
@@ -66,33 +77,38 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
     endMs: 900,
     offsetMs: 0,
   });
-  st = await b.waitFor((s) => s.takes.some((tk) => tk.id === bLine0.takeId), 'ben take on line 0');
-  assert.equal(st.takes.find((tk) => tk.id === line0First.id).starred, true);
-  assert.equal(st.takes.find((tk) => tk.id === bLine0.takeId).starred, false, 'only one starred take per line');
+  assert.match(stolen.error, /another player/i);
 
-  // Ben cannot finish until every line has a take somewhere.
+  // Ben records one of his lines, then cannot finish while his other lines are missing.
+  const bLine0 = await b.ok('take:upload', {
+    lineIndex: bParts[0],
+    mime: 'audio/webm',
+    buffer: new Uint8Array(320).fill(5),
+    durationMs: 1500,
+    score: 80,
+    onsetMs: 100,
+    endMs: 900,
+    offsetMs: 0,
+  });
+  st = await b.waitFor((s) => s.takes.some((tk) => tk.id === bLine0.takeId), 'ben take');
+  assert.equal(st.takes.find((tk) => tk.id === bLine0.takeId).starred, true, 'Ben take is starred on his own line');
   const earlyDone = await b.call('player:done');
-  assert.match(earlyDone.error, /all lines/i);
+  assert.match(earlyDone.error, /your lines/i);
 
-  await uploadOwnTakes(b, st, B, { indices: [3, 4] });
-  st = await a.waitFor((s) => s.takes.length === 6, 'all lines covered');
+  await uploadOwnTakes(b, st, B, { indices: bParts.slice(1) });
+  st = await a.waitFor((s) => s.takes.length === 5, 'all parts covered');
 
   // Unsupported mime + empty buffer are rejected.
-  const badMime = await a.call('take:upload', { lineIndex: 1, mime: 'text/plain', buffer: new Uint8Array(300), durationMs: 1000, score: 50 });
+  const badMime = await a.call('take:upload', { lineIndex: aParts[0], mime: 'text/plain', buffer: new Uint8Array(300), durationMs: 1000, score: 50 });
   assert.match(badMime.error, /format/i);
-  const tooSmall = await a.call('take:upload', { lineIndex: 1, mime: 'audio/webm', buffer: new Uint8Array(10), durationMs: 1000, score: 50 });
+  const tooSmall = await a.call('take:upload', { lineIndex: aParts[0], mime: 'audio/webm', buffer: new Uint8Array(10), durationMs: 1000, score: 50 });
   assert.match(tooSmall.error, /empty/i);
 
-  // Ben cannot star Ana's take, but can star his own; that un-stars Ana's take on the same line.
-  const notYours = await b.call('take:star', { takeId: line0First.id });
+  // Ben cannot star Ana's take. Ana retakes her first line and stars the new take.
+  const notYours = await b.call('take:star', { takeId: aFirst.id });
   assert.match(notYours.error, /not found/i);
-  await b.ok('take:star', { takeId: bLine0.takeId });
-  st = await a.waitFor((s) => s.takes.find((tk) => tk.id === bLine0.takeId)?.starred === true, 'ben starred');
-  assert.equal(st.takes.find((tk) => tk.id === line0First.id).starred, false);
-
-  // Ana records a second take on line 0, stars it, then deletes her takes.
   const second = await a.ok('take:upload', {
-    lineIndex: 0,
+    lineIndex: aParts[0],
     mime: 'audio/webm',
     buffer: new Uint8Array(330).fill(1),
     durationMs: 1200,
@@ -105,11 +121,12 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
   assert.equal(st.takes.find((tk) => tk.id === second.takeId).starred, false);
   await a.ok('take:star', { takeId: second.takeId });
   st = await a.waitFor((s) => s.takes.find((tk) => tk.id === second.takeId)?.starred === true, 'second take starred');
-  assert.equal(st.takes.find((tk) => tk.id === bLine0.takeId).starred, false);
+  assert.equal(st.takes.find((tk) => tk.id === aFirst.id).starred, false);
+  assert.equal(st.takes.find((tk) => tk.id === bLine0.takeId).starred, true, 'Ben take stays starred on his own line');
 
-  await a.ok('take:delete', { takeId: line0First.id });
-  st = await a.waitFor((s) => !s.takes.some((tk) => tk.id === line0First.id), 'first take deleted');
-  assert.equal((await fetch(`${srv.base}/api/takes/${line0First.id}`)).status, 404, 'deleted take is no longer served');
+  await a.ok('take:delete', { takeId: aFirst.id });
+  st = await a.waitFor((s) => !s.takes.some((tk) => tk.id === aFirst.id), 'first take deleted');
+  assert.equal((await fetch(`${srv.base}/api/takes/${aFirst.id}`)).status, 404, 'deleted take is no longer served');
   const live = st.takes.find((tk) => tk.id === second.takeId);
   assert.equal(live.offsetMs, 25);
   const audioRes = await fetch(`${srv.base}/api/takes/${live.id}`);
@@ -119,10 +136,13 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
   assert.equal(audioBytes.length, 330);
   assert.equal(audioBytes[0], 1);
 
-  // Deleting a starred take promotes the newest remaining take on that line across all players.
+  // Deleting the starred take leaves that part empty; Ana records it again.
   await a.ok('take:delete', { takeId: second.takeId });
   st = await a.waitFor((s) => !s.takes.some((tk) => tk.id === second.takeId), 'second take deleted');
-  assert.equal(st.takes.find((tk) => tk.id === bLine0.takeId).starred, true, 'Ben take is promoted to starred');
+  assert.equal(st.takes.some((tk) => tk.id === aFirst.id), false, 'no take left on that part');
+  await uploadOwnTakes(a, st, A, { indices: [aParts[0]] });
+  st = await a.waitFor((s) => s.takes.length === 5, 'ana part restored');
+  assert.equal(st.takes.find((tk) => tk.lineIndex === aParts[0]).starred, true, 'new take on the empty line is starred');
 
   // Reaction Duel mini-game
   const duel = await b.ok('mini:start');
@@ -180,14 +200,14 @@ test('two-player party: free-for-all takes, global starring, single premiere, vo
   assert.equal('passLabels' in r, false);
   assert.equal('vsResults' in r, false);
 
-  // Dub Score covers the whole clip per player; only lines they recorded count.
+  // Dub Score covers each player's own lines; only lines assigned to them count.
   const dA = r.dubScores.find((d) => d.playerId === A);
   const dB = r.dubScores.find((d) => d.playerId === B);
-  assert.equal(dA.lines, st.clip.lines.length);
-  assert.equal(dA.takesCounted, 2);
+  assert.equal(dA.lines, aParts.length);
+  assert.equal(dA.takesCounted, aParts.length);
   assert.equal(dA.score, 80);
-  assert.equal(dB.lines, st.clip.lines.length);
-  assert.equal(dB.takesCounted, 3);
+  assert.equal(dB.lines, bParts.length);
+  assert.equal(dB.takesCounted, bParts.length);
   assert.equal(dB.score, 80);
   assert.equal(r.topScore, 80);
   assert.deepEqual([...r.cueMasters].sort(), [A, B].sort());
@@ -266,10 +286,16 @@ test('In Turns mode: uploads and finishing are gated to the active player', asyn
   });
   assert.match(blockedUpload.error, /not your turn/i);
 
+  const partsOfTurn = (pid) => st.parts.map((p, i) => (p.ownerId === pid ? i : -1)).filter((i) => i >= 0);
+  const firstParts = partsOfTurn(firstPid);
+  const secondParts = partsOfTurn(secondPid);
+  assert.ok(firstParts.length >= 1 && secondParts.length >= 1, 'each player has own lines');
+
   // Active player records one line; retakes: 0 means one take per line.
-  const firstTakes = await uploadOwnTakes(firstPeer, st, firstPid, { indices: [0] });
+  const firstTakes = await uploadOwnTakes(firstPeer, st, firstPid, { indices: [firstParts[0]] });
+  assert.equal(firstTakes.length, 1);
   const retake = await firstPeer.call('take:upload', {
-    lineIndex: firstTakes[0].idx,
+    lineIndex: firstParts[0],
     mime: 'audio/webm',
     buffer: new Uint8Array(300),
     durationMs: 1000,
@@ -277,14 +303,25 @@ test('In Turns mode: uploads and finishing are gated to the active player', asyn
   });
   assert.match(retake.error, /retake limit/i);
 
-  // In Turns mode a player can finish after one take, even while other lines are open.
+  // In Turns mode a player must still cover all of their own lines before finishing.
+  const earlyTurnDone = await firstPeer.call('player:done');
+  assert.match(earlyTurnDone.error, /your lines/i);
+  await uploadOwnTakes(firstPeer, st, firstPid, { indices: firstParts.slice(1) });
   await firstPeer.ok('player:done');
   st = await secondPeer.waitFor((s) => s.turnPlayerId === secondPid, 'turn moves to second player');
   assert.equal(st.turnQueue.includes(secondPid), true);
 
-  // The second player can record any line, including line 0 which was already recorded.
+  // The second player records only their own lines; the first player's lines are blocked.
+  const blockedOther = await secondPeer.call('take:upload', {
+    lineIndex: firstParts[0],
+    mime: 'audio/webm',
+    buffer: new Uint8Array(300),
+    durationMs: 1000,
+    score: 70,
+  });
+  assert.match(blockedOther.error, /another player/i);
   await uploadOwnTakes(secondPeer, st, secondPid);
-  st = await secondPeer.waitFor((s) => s.takes.length === st.clip.lines.length + 1, 'second player takes');
+  st = await secondPeer.waitFor((s) => s.takes.length === st.clip.lines.length, 'second player takes');
   await secondPeer.ok('player:done');
   st = await secondPeer.waitFor((s) => s.phase === 'premiere', 'premiere');
   assert.equal('passes' in st.premiere, false);
@@ -336,7 +373,7 @@ test('In Turns mode: the active player who leaves passes the turn at once', asyn
   );
   assert.equal(st.phase, 'recording');
 
-  await uploadOwnTakes(secondPeer, st, secondPid, { indices: [0] });
+  await uploadOwnTakes(secondPeer, st, secondPid);
   await secondPeer.ok('player:done');
   st = await secondPeer.waitFor((s) => s.phase === 'premiere', 'premiere starts when no turns remain');
   assert.equal('passes' in st.premiere, false);
@@ -418,6 +455,7 @@ test('late joiner watches the current round, then joins the next round', async (
   assert.match(deniedDone.error, /watching this round/i);
 
   await uploadOwnTakes(a, st, A);
+  await uploadOwnTakes(b, st, B);
   await a.ok('player:done');
   await b.ok('player:done');
   st = await a.waitFor((s) => s.phase === 'premiere', 'premiere');
@@ -599,6 +637,68 @@ test('free-for-all: a dropped player gets a short grace, then the premiere start
 });
 
 /** A small mono 16 kHz WAV sine tone: a real take that ffmpeg can decode. */
+test('more players than lines: long lines split so every player records a different part', async (t) => {
+  const srv = await startServer();
+  const peers = [new Peer(srv.base), new Peer(srv.base), new Peer(srv.base), new Peer(srv.base), new Peer(srv.base)];
+  t.after(async () => {
+    for (const p of peers) p.close();
+    await srv.stop();
+  });
+  await Promise.all(peers.map((p) => p.ready()));
+  const names = ['Ana', 'Ben', 'Cy', 'Dee', 'Eli'];
+  const created = await peers[0].ok('room:create', { name: names[0], emoji: '🦊', color: '#ffd23f', clipId: 'lunar-diner', isPublic: false });
+  const ids = [created.playerId];
+  for (let i = 1; i < peers.length; i++) {
+    const joined = await peers[i].ok('room:join', { code: created.code, name: names[i], emoji: '🐸', color: '#35d4f0' });
+    ids.push(joined.playerId);
+  }
+  let st = await peers[0].waitFor((s) => s.players.length === 5, 'five players');
+  await peers[0].ok('room:startRecording');
+  st = await peers[0].waitFor((s) => s.phase === 'recording', 'recording');
+  assert.equal(st.parts.length, 5, 'four lines are split into five parts');
+  assert.deepEqual([...new Set(st.parts.map((p) => p.ownerId))].sort(), [...ids].sort(), 'each player owns exactly one part');
+  const owned = st.parts.map((p, idx) => ({ ...p, idx }));
+  for (const p of owned) {
+    const line = st.clip.lines[p.lineIndex];
+    assert.ok(p.start < p.end, 'part has a positive length');
+    assert.ok(p.start >= line.start - 1e-6 && p.end <= line.end + 1e-6, 'part stays inside its line');
+  }
+  const split = owned.find((p) => st.clip.lines[p.lineIndex].start !== p.start || st.clip.lines[p.lineIndex].end !== p.end);
+  assert.ok(split, 'one line is split into two smaller parts');
+  const splitParts = owned.filter((p) => p.lineIndex === split.lineIndex).sort((a, b) => a.start - b.start);
+  const splitLine = st.clip.lines[split.lineIndex];
+  assert.equal(splitParts.length, 2, 'the split line has two parts');
+  assert.ok(Math.abs(splitParts[0].start - splitLine.start) < 1e-6, 'split starts at the line start');
+  assert.ok(Math.abs(splitParts[1].end - splitLine.end) < 1e-6, 'split ends at the line end');
+  assert.ok(Math.abs(splitParts[0].end - splitParts[1].start) < 1e-6, 'split halves meet in the middle');
+  assert.ok(splitParts[0].end - splitParts[0].start >= 0.5 - 1e-6, 'each half is at least 0.5s');
+  for (let i = 0; i < peers.length; i++) {
+    const part = owned.find((p) => p.ownerId === ids[i]);
+    await peers[i].ok('take:upload', {
+      lineIndex: part.idx,
+      mime: 'audio/webm',
+      buffer: new Uint8Array(300),
+      durationMs: 900,
+      score: 75,
+      onsetMs: 60,
+      endMs: 700,
+      offsetMs: 0,
+    });
+    await peers[i].ok('player:done');
+  }
+  st = await peers[0].waitFor((s) => s.phase === 'premiere', 'premiere after all five parts');
+  await peers[0].ok('premiere:skip');
+  st = await peers[0].waitFor((s) => s.phase === 'voting', 'voting');
+  await peers[0].ok('vote:finish');
+  st = await peers[0].waitFor((s) => s.phase === 'results', 'results');
+  assert.equal(st.results.dubScores.length, 5);
+  for (const d of st.results.dubScores) {
+    assert.equal(d.lines, 1, 'each player had one part');
+    assert.equal(d.takesCounted, 1);
+    assert.equal(d.score, 75);
+  }
+});
+
 function wavTone({ seconds = 0.7, freq = 880, rate = 16000, volume = 0.35 } = {}) {
   const samples = Math.round(seconds * rate);
   const data = Buffer.alloc(samples * 2);
@@ -713,12 +813,13 @@ test('dub MP4 download: mixes the chosen takes into a real clip with ffmpeg', as
       endMs: 650,
       offsetMs,
     });
-  await wavUpload(a, 0, 330);
-  const benLine0 = await wavUpload(b, 0, 880);
-  await b.ok('take:star', { takeId: benLine0.takeId });
-  await wavUpload(b, 1, 660, 40);
-  st = await a.waitFor((s) => s.takes.length === 3, 'three real takes');
-  assert.equal(st.takes.find((tk) => tk.id === benLine0.takeId)?.starred, true, 'Ben take is starred for line 0');
+  const partA = st.parts.findIndex((p) => p.ownerId === A);
+  const partB = st.parts.findIndex((p) => p.ownerId === B);
+  assert.ok(partA >= 0 && partB >= 0 && partA !== partB, 'each player owns one part');
+  await wavUpload(a, partA, 330);
+  const benLine0 = await wavUpload(b, partB, 880, 40);
+  st = await a.waitFor((s) => s.takes.length === 2, 'two real takes');
+  assert.equal(st.takes.find((tk) => tk.id === benLine0.takeId)?.starred, true, 'Ben take is starred for his part');
 
   await a.ok('player:done');
   await b.ok('player:done');

@@ -8,6 +8,7 @@ import { cls, formatTime, plural, MOTION_EVENT, reducedMotionActive } from '../l
 import { Avatar, EmojiPicker, Modal, ThemeBar } from '../components/Bits';
 import { Stage } from '../components/Stage';
 import { MicSettings } from '../components/MicSettings';
+import { RecordingsModal } from '../components/RecordingsModal';
 
 type Props = {
   profile: Profile;
@@ -68,6 +69,7 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
   const [busy, setBusy] = useState<string | null>(null);
   const [showMic, setShowMic] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showRecordings, setShowRecordings] = useState(false);
   const [stats] = useState(() => loadStats());
   const codeRef = useRef<HTMLInputElement | null>(null);
 
@@ -162,6 +164,9 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
           <button type="button" className="link-btn" onClick={() => navigate('/maker')}>
             Clip Maker
           </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowRecordings(true)}>
+            🎧 My recordings
+          </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowMic(true)}>
             🎤 Mic: {mic.noise === 'off' ? 'raw' : mic.noise}
           </button>
@@ -198,8 +203,8 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               <span className="hl-pink">Record blind.</span> <span className="hl-yellow">Watch the premiere.</span>
             </h1>
             <p className="hero-lead">
-              Dub Party is a free, open-source browser party game for 2–8 players (or a solo run). Everyone can record any line
-              at the same time, nobody hears anyone else until the big premiere, then the room votes for Best Voice.
+              Dub Party is a free, open-source browser party game for 2–8 players (or a solo run). Every player gets their own
+              lines to record, nobody hears anyone else until the big premiere, then the room votes for Best Voice.
             </p>
             <div className="hero-cta">
               <button type="button" className="btn btn-big btn-pink" onClick={() => document.getElementById('play')?.scrollIntoView({ behavior: reducedMotionActive() ? 'auto' : 'smooth' })}>
@@ -409,14 +414,14 @@ export function Home({ profile, onProfile, mic, onMic, createParty, joinParty, q
               <span className="step-num">1</span>
               <div>
                 <h3>Pick a clip &amp; share the mic</h3>
-                <p>Choose a video clip (or your own upload). Every player can record any line. Friends who join late can watch, chat and vote.</p>
+                <p>Choose a video clip (or your own upload). Each player gets their own lines, like prompts at a drawing party. Friends who join late can watch, chat and vote.</p>
               </div>
             </li>
             <li>
               <span className="step-num">2</span>
               <div>
                 <h3>Record blind</h3>
-                <p>Each player picks any line and sees the video and a pink waveform + pitch line to copy with their own voice. The original stays silent (the hint button plays it once). Your live mic draws on top in cyan, with a level meter. No one hears anyone else's takes — retake and star your best. In Turns mode, one player records at a time.</p>
+                <p>You see your line, the video and an overlap waveform: the original in magenta, your take in teal on top. The original stays silent by default, or turn on “Original during recording” to hear it while you record. Press R to start recording, match the shape, nudge the timing with the arrows, and watch the Match score. No one hears anyone else's takes — retake and star your best. In Turns mode, one player records at a time.</p>
               </div>
             </li>
             <li>
@@ -472,6 +477,8 @@ docker compose up -d
       <Modal open={showMic} title="Microphone settings" onClose={() => setShowMic(false)}>
         <MicSettings mic={mic} onMic={onMic} />
       </Modal>
+
+      <RecordingsModal open={showRecordings} onClose={() => setShowRecordings(false)} />
 
       <Modal open={showProfile} title="Your stage identity" onClose={() => setShowProfile(false)}>
         <div className="profile-form">

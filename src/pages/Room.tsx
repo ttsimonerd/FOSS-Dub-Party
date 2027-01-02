@@ -177,7 +177,7 @@ export function Room(props: Props) {
         {room.phase === 'lobby' && <Lobby room={room} me={me} isHost={isHost} />}
         {room.phase === 'recording' &&
           (inRecorder ? (
-            <Recorder room={room} me={me} isHost={isHost} mic={mic} onOpenMicSettings={() => setShowMic(true)} />
+            <Recorder room={room} me={me} isHost={isHost} mic={mic} onMic={onMic} onOpenMicSettings={() => setShowMic(true)} />
           ) : (
             <GreenRoom room={room} me={me} isHost={isHost} />
           ))}

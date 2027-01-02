@@ -214,7 +214,7 @@ async function main() {
   });
 
   // ---------------------------------------------------------------- B. Free-for-all
-  await scenario('Free-for-all: any player records any line, extra take, single premiere, results', async () => {
+  await scenario('Free-for-all: each player records their own lines, single premiere, results', async () => {
     const ana = await newPlayer(browser, srv.base, profiles.Ana);
     const ben = await newPlayer(browser, srv.base, profiles.Ben);
     const code = await hostRoom(ana, srv.base);
@@ -230,15 +230,10 @@ async function main() {
     await ana.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await ben.waitForSelector('.record-actions .btn-yellow', { timeout: 15000 });
     await recordAllLines(ana);
-    await ben.waitForFunction(() => {
-      const btn = document.querySelector('.finish-bar .btn-big.btn-pink');
-      return btn && !btn.disabled;
-    }, null, { timeout: 15000 });
-    // Ben records a second take on a line that Ana already recorded.
-    await ben.locator('.line-tab').nth(1).click();
-    await ben.locator('.record-actions .btn-yellow').click();
-    await ben.waitForFunction(() => document.querySelectorAll('.takes-card .take-row').length > 0, null, { timeout: 25000 });
-    await shot(ben, 'd-free-for-all-extra-take');
+    // Ben records his own lines; he cannot record Ana's.
+    await recordAllLines(ben);
+    await ben.waitForSelector('.takes-card .take-row');
+    await shot(ben, 'd-free-for-all-take');
     await Promise.all([finish(ana), finish(ben)]);
     await ana.waitForSelector('.premiere', { timeout: 12000 });
     await ana.waitForTimeout(4200);
@@ -273,9 +268,8 @@ async function main() {
     await ben.waitForTimeout(400);
     await shot(ben, 'd-inturns-waiting-actor');
     await shot(ana, 'd-inturns-recorder');
-    // The active player records one line and can finish early; the rest stay open for Ben.
-    await ana.locator('.record-actions .btn-yellow').click();
-    await ana.waitForFunction(() => document.querySelectorAll('.line-tab.has-take').length >= 1, null, { timeout: 25000 });
+    // The active player records all of their own lines and finishes their turn.
+    await recordAllLines(ana);
     await ana.waitForSelector('.takes-card .take-row');
     await finish(ana);
     await ana.waitForSelector('.greenroom', { timeout: 8000 });

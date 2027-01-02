@@ -2,9 +2,9 @@
 
 **Mute the clip. Grab the mic. Record blind. Watch the premiere.**
 
-Dub Party is a **free, open-source, browser-based party dubbing game** — a Gartic Phone-style room flow for dubbing clips together. Everyone can record any line blind (nobody hears anyone else), then the whole room watches the finished dub premiere in sync and votes for **Best Voice**. No download, no account, no paywall.
+Dub Party is a **free, open-source, browser-based party dubbing game** — a Gartic Phone-style room flow for dubbing clips together. Every player gets their own lines to record blind (nobody hears anyone else), then the whole room watches the finished dub premiere in sync and votes for **Best Voice**. No download, no account, no paywall.
 
-It is a self-hostable website with extra modes and tools. Your clips are **real videos**: drop them into the `clips/` folder on your server (or upload them in the Clip Maker), and players copy a visual **waveform + pitch guide** of each line with their own voice. Optionally, players can log in with **Discord** to use their server nickname and avatar, and a small **/dub bot** can open a room for everyone in a voice channel.
+It is a self-hostable website with extra modes and tools. Your clips are **real videos**: drop them into the `clips/` folder on your server (or upload them in the Clip Maker), and players copy a visual **overlap waveform** of each line with their own voice. Optionally, players can log in with **Discord** to use their server nickname and avatar, and a small **/dub bot** can open a room for everyone in a voice channel.
 
 ![Dub Party home page](docs/screenshots/home.png)
 
@@ -22,18 +22,19 @@ It is a self-hostable website with extra modes and tools. Your clips are **real 
 
 - **Gartic Phone-style rooms** — 4-letter party code, invite link, 2–8 players (+ spectators), public lobby, and ⚡ Quick Match.
 - **Your own video clips from a folder** — drop `.mp4` / `.webm` / `.m4v` files into `clips/`; Dub Party finds them automatically. When you open a new video in the Clip Maker, it **finds the talk parts** from the audio (lightweight ffmpeg analysis, no AI) and fills the lines for you; you fix the timings. Clips are timing only — there are no captions.
-- **Listen, then record (waveform + pitch guide)** — video on top, a pink **reference waveform and pitch line** to copy, and your live mic waveform drawn on top in cyan with an input level meter. Hit *🎧 Listen & record*: the original line plays once in your headphones, then the mic opens on cue and you copy its shape with your voice. *🎙 Record silently* skips the listen step if you prefer a silent guide.
+- **Listen, then record (overlap waveform)** — a Choicer Voicer Studio-style **dub monitor**: video on top with a **Match score** strip, then an **overlap waveform** with the original line in magenta and your take in teal on the same timeline, both scaled to their own peak, plus a small mic level meter and a recording timing readout. Hit *🎧 Listen & record*: the original line plays once in your headphones, then the mic opens on cue and you copy its shape with your voice. *● Start recording* (or press `R`) skips the listen step and records over the silent waveform; turn on **Original during recording** to hear the clip while you record. Use the **◀ ▶ timing arrows** to nudge your take 25 ms at a time (up to 300 ms) and the **Previous / Next clip** buttons to move through your lines. *▶ Play recording* replays your latest take, and *▶ Hear clip* plays the original as a hint.
 - **Optional Discord login & bot** — log in with Discord to play with your **server nickname and avatar**, or run `/dub` in a voice channel so the bot opens a room and posts the join link with everyone's seats reserved.
-- **Free-for-all lines** — every active player sees every line and can record any of them. No characters, roles or casting. Late joiners watch the current round as spectators.
+- **Your own lines each round (Gartic Phone style)** — every active player gets their own lines. When there are more players than lines, the longest lines split in half so every player voices their own different part at the premiere. No characters, roles or casting. You can only record your own lines. Late joiners watch the current round as spectators.
 - **Green room + Reaction Duel mini-game** — finished players chat, spam emoji, and play a reflex mini-game while the others record.
 - **Synced premiere** — one cut of the dub plays on every screen at the same time, with a "now speaking" panel and keyboard emoji reactions (keys 1–5).
-- **Voting & results** — Best Voice, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, a **WAV download** of the full cut, a **dubbed video (MP4) download** mixed on the server with ffmpeg, and a **PNG share card** with the clip title and winners. Your games played, Best Voice wins, best Dub Score and win streak stay in your browser and show on the home page.
+- **Voting & results** — Best Voice, a **Dub Score** cue-timing leaderboard (timing only, not acting!), cue masters, a **WAV download** of the full cut, a **dubbed video (MP4) download** rendered in your browser when it can encode MP4 (with ffmpeg on the server as fallback), and a **PNG share card** with the clip title and winners. Your games played, Best Voice wins, best Dub Score and win streak stay in your browser and show on the home page.
+- **My recordings (browser only)** — each finished round is mixed and saved automatically in this browser's IndexedDB. Open **🎧 My recordings** on the home page to replay, download as WAV, or delete saved dubs. Nothing is uploaded or stored on the server.
 - **Solo run** — voice every line yourself, then watch your own premiere and chase a 100 Dub Score.
 - **Clip Maker** — edit the script and line timings for videos in the `clips/` folder, or upload any MP4 / M4V / WebM (up to 2:30) and publish it to the community library.
 - **Clip Packer CLI (optional AI)** — `npm run pack -- video.mp4` turns a raw video into a ready-to-use clip package: AI picks the best part of long videos, writes the title/tagline/emoji, and cuts a clean MP4 that is zipped with its script JSON for `clips/`.
-- **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, noise processing presets, and mic test.
+- **Recording tools** — retakes with starring, per-line retake limits (or unlimited), microphone delay compensation, timing nudge arrows, Previous / Next line buttons, “Original during recording” playback, noise processing presets, and mic test.
 - **In Turns mode** — one player records at a time in turn order instead of all at once.
-- **Five themes + reduced motion** — pick **Studio Night** (default), **Daylight**, **Ocean**, **Ember** or **Cinema** in the profile popup (click your name at the top of the home page or a room). The same popup has a **Reduce motion** switch. Choices are saved in your browser and applied before the first paint, so there is no flash. The waveform guide board follows the theme; the pink waveform, orange pitch line and cyan live mic stay the same.
+- **Five themes + reduced motion** — pick **Studio Night** (default), **Daylight**, **Ocean**, **Ember** or **Cinema** in the profile popup (click your name at the top of the home page or a room). The same popup has a **Reduce motion** switch. Choices are saved in your browser and applied before the first paint, so there is no flash. The dub monitor and overlap waveform keep the same dark tape-deck look in every theme.
 - **Made for households & phones** — every page adapts to the window, from wide desktop down to small phones (no sideways scrolling), with reconnect-and-rejoin on a saved seat and host migration if the host drops.
 - **No required external services** — one Node process, in-memory rooms, local JSON + file storage. No database, no tracking. Discord is completely optional.
 
@@ -80,7 +81,7 @@ Useful commands:
 | `npm run test:e2e` | Optional browser end-to-end test with two players using your local Chrome + a fake microphone (see [Testing](#-testing)). |
 | `npm run qa:capture` | Optional visual QA pass: drives several scenarios (desktop + 390px phone) and saves screenshots to `/tmp/dubparty-qa` (set `QA_DIR` to change, `ONLY="<text>"` to run one scenario). |
 
-> **Microphone note:** browsers only allow microphone access on `localhost` or **HTTPS**. When you host Dub Party on a domain, put it behind HTTPS (Coolify, Caddy, Traefik, nginx + Let's Encrypt, etc.) or recording will be blocked by the browser.
+> **Microphone note:** browsers only allow microphone access on `localhost` or **HTTPS**. When you host Dub Party on a domain, put it behind HTTPS (Coolify, Caddy, Traefik, nginx + Let's Encrypt, etc.) or recording will be blocked by the browser. On a phone over your local network, do not open `http://192.168.x.x:3000` — Chrome, Vivaldi and other mobile browsers hide the microphone on plain HTTP. Use an HTTPS tunnel/proxy, or let the server speak HTTPS directly: create a self-signed certificate with `openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365 -subj "/CN=dub-party" -addext "subjectAltName=IP:192.168.1.50"` (use your computer's LAN IP), set `HTTPS_KEY=key.pem` and `HTTPS_CERT=cert.pem`, run `npm start`, open `https://192.168.1.50:3000` on the phone and accept the certificate warning.
 
 To configure locally, copy `.env.example` to `.env` (or export the variables) — see [Configuration](#-configuration).
 
@@ -144,6 +145,8 @@ docker run -d --name dub-party -p 3000:3000 \
 | `HOST` | `0.0.0.0` | Interface to bind. |
 | `DATA_DIR` | `./data` | Folder for `uploads/` (custom videos) and `clips.json` (community clip library). Created automatically. |
 | `CLIPS_DIR` | `./clips` (`/app/clips` in Docker) | Folder scanned for your own video clips (`*.mp4`, `*.webm`, `*.m4v`) and their `.json` scripts. |
+| `HTTPS_KEY` | — | Optional path to a TLS private key. With `HTTPS_CERT`, the server itself serves HTTPS instead of HTTP (useful for phone mic access on a local network). Leave empty behind an HTTPS reverse proxy. |
+| `HTTPS_CERT` | — | Optional path to the matching TLS certificate for `HTTPS_KEY`. |
 | `PUBLIC_URL` | request host | Public URL of the server. Used for Discord login redirects and bot join links (for example `https://dub.example.com`). |
 | `SESSION_SECRET` | `DISCORD_CLIENT_SECRET` | Secret that signs the Discord login cookie. Use a long random string. |
 | `DISCORD_CLIENT_ID` | — | Discord application Client ID. Enables Discord login together with the secret. |
@@ -178,21 +181,21 @@ No database, API keys or third-party accounts are needed. Everything Discord-rel
 - Add a **Redirect URL**: `${PUBLIC_URL}/api/auth/discord/callback` (for example `https://dub.example.com/api/auth/discord/callback`).
 - Set `PUBLIC_URL` and a random `SESSION_SECRET`.
 
-**3. Bot** — open *Bot* → *Reset Token* → `DISCORD_BOT_TOKEN`. No privileged intents are needed; the bot only uses the `Guilds` and `GuildVoiceStates` intents.
+**3. Bot** — open *Bot* → *Reset Token* → `DISCORD_BOT_TOKEN`. No privileged intents are needed; the bot only uses the `Guilds` and `GuildVoiceStates` intents. The bot needs **Manage Channels** (to create and delete the temporary voice channel) and **Move Members** (to move everyone into it) in the voice channel's category.
 
 **4. Invite the bot** to your server ( *OAuth2 → URL Generator*: scopes `bot` and `applications.commands` ):
 
 ```
-https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=2048&scope=bot%20applications.commands
+https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=16780304&scope=bot%20applications.commands
 ```
 
-*(`2048` = Send Messages. Add *Embed Links* / *Read Message History* if you want the bot's link message to stay tidy in old channels.)*
+*(`16780304` = View Channels + Manage Channels + Send Messages + Move Members. If you invited the bot earlier with `2048`, update its permissions or re-invite it with this URL so the temporary voice channel works.)*
 
 **5. Configure and restart Dub Party** with the variables from `.env.example`. On start the log shows `Discord login: on · Bot: on`.
 
 **Using it:**
 - **Login (optional):** on the home page, in the profile dialog, or on a room's join screen, press *Use your Discord name & avatar*. After the OAuth redirect you are back where you were, and rooms show your **server nickname** (the guild from `DISCORD_GUILD_ID`, or the first server you share where a member profile can be read) and your **server avatar**. Bot seats are claimed automatically when you join with Discord logged in; you can log out at any time from the profile dialog or join screen.
-- **Bot:** join a voice channel and run `/dub`. The bot reads the members of your voice channel, creates a room, reserves a seat for each of them (with their server name and avatar), and posts a link + the 4-letter code in the channel. If you set `DISCORD_GUILD_ID` the slash command is registered in that server right away; otherwise it is registered globally and may take up to an hour to appear.
+- **Bot:** join a voice channel and run `/dub`. The bot reads the members of your voice channel, creates a room, reserves a seat for each of them (with their server name and avatar), creates a temporary voice channel named `dub-party-CODE`, moves everyone from the voice channel into it, and posts a link + the 4-letter code. When the last person leaves that temporary channel, the bot deletes it. If you set `DISCORD_GUILD_ID` the slash command is registered in that server right away; otherwise it is registered globally and may take up to an hour to appear.
 - **Not a Discord Activity:** the game itself plays in the normal browser, opened from the link the bot posts. No Activity SDK or embedded app is needed.
 
 > Discord login and the bot need a public HTTPS URL (`PUBLIC_URL`) that Discord can redirect to. If `PUBLIC_URL` is empty the server derives it from the request headers (`X-Forwarded-Proto` / `Host`), which works behind most reverse proxies.
@@ -202,8 +205,8 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=20
 ## 🎮 How to play
 
 1. **Open a room** — pick a stage name and emoji, then *Host a party* (share the 4-letter code or link), *Join with a code*, *Find a party*, *Quick match*, or *Solo run*.
-2. **Pick a clip & share the mic** — choose from the clip library (or a community clip). Every active player sees every line and can record any of them. Friends who join after the round starts watch, chat and vote. In Turns mode, players get one turn each.
-3. **Listen, then record** — pick any line and see the video and a **waveform + pitch guide** for that line. Hit *🎧 Listen & record*: the original line plays once, then the mic opens on cue and you copy the pink reference shape with your voice while your mic draws on top in cyan, next to an input level meter. Record your take over the same window. *🎙 Record silently* opens the mic on cue over the silent shape guide instead. The first take on a line is starred. You can retake and ★ star your best take; only one take per line plays at the premiere, across all players. When every line has a take, hit **Finish my takes**. In In Turns mode, you can finish after at least one take.
+2. **Pick a clip & share the mic** — choose from the clip library (or a community clip). When recording starts, every active player gets their own lines: one line per player, and when there are more players than lines, the longest lines split in half so everyone gets a different part. You can only record your own lines. Friends who join after the round starts watch, chat and vote. In Turns mode, players get one turn each.
+3. **Listen, then record** — use **◀ Prev** / **Next ▶** to move through your lines and see the video and an **overlap waveform** for the active line: the original in magenta, your take in teal. Hit *🎧 Listen & record*: the original line plays once, then the mic opens on cue and you copy the pink shape with your voice while your take draws in teal on top, next to a mic level meter and a **Match score** readout. *● Start recording* (or press `R`) opens the mic on cue over the silent waveform instead; turn on **Original during recording** to hear the original clip while you record (use headphones). Use the **◀ ▶ timing arrows** under the waveform to shift the take timing by 25 ms (up to 300 ms). *▶ Play recording* plays your latest take, and *▶ Hear clip* plays the original again. The first take on a line is starred. You can retake and ★ star your best take; only your starred take plays at the premiere. When every one of your lines has a take, hit **Finish my takes**. In Turns mode, finish after you have covered your own lines.
 4. **Green room** — while others finish, chat, send emoji bursts, or start a **Reaction Duel**: tap as soon as the button turns green. Tapping early is a false start.
 5. **Premiere** — the whole room watches one cut in sync. Use keys `1`–`5` for flying emoji reactions.
 6. **Vote** — vote for **Best Voice** (not yourself). Voting closes automatically when everyone has voted (or after 90 seconds); the host can close it early. Solo runs skip voting.
@@ -211,9 +214,9 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=20
 
 ### Tips for good takes
 
-- **Use headphones** — *🎧 Listen & record* and *🎧 Hear original* play the original line through your speakers otherwise and can bleed into the mic. During recording the original is muted, so only your mic is recorded.
+- **Use headphones** — *🎧 Listen & record*, *▶ Hear clip* and **Original during recording** play the original line through your speakers otherwise and can bleed into the mic. By default the original is muted during recording, so only your mic is recorded.
 - **The original voices and background stay in the premiere** — each line is replaced only where someone recorded a take. Lines without a take keep the clip's own audio, and between lines the clip's own sound stays audible. If you add a backing track (see below), the premiere plays that instead.
-- The pink waveform and the orange pitch line are read from the clip's real audio track. Your live mic in cyan and the meter on the right show what the mic hears; match the loudness shape first, then the pitch contour.
+- The magenta **Original** waveform is read from the clip's real audio track; the teal **Your take** waveform is your live mic (or your saved take) on the same timeline. Each is scaled to its own peak, so match the timing and loudness shape: start and end where the pink shape starts and ends.
 - If your voice lands late/early in the premiere, adjust **Mic delay** in 🎤 Mic settings (it offsets where takes are placed).
 - **Dub Score measures timing only** — did your voice start on cue and end near the end of the line? Acting, accents and jokes are up to the room's Best Voice vote.
 
@@ -248,7 +251,7 @@ Only upload videos you have the right to share. Keep it friendly.
 - **With a backing file**, the premiere plays your own background track instead and keeps the video muted. Put it in `clips/` next to the video with the same name plus `.backing`, for example `my-scene.mp4` + `my-scene.backing.mp3` (also `.wav`, `.ogg`, `.m4a`, `.aac`, `.opus`, `.flac`). Dub takes mix over the track; unrecorded lines just play the track.
 - **No captions** — a line needs only `start` and `end`. Players listen to the original line and record their own take blind. Old scripts with a `text` field still load and play; the text is ignored (and dropped the next time Clip Maker saves them).
 
-Auto talk-part detection and the results-screen MP4 download use `ffmpeg`. The Docker image already includes it; for local runs install ffmpeg or set `FFMPEG_PATH` (see `.env.example`).
+Auto talk-part detection and the server-side MP4 fallback use `ffmpeg`. The Docker image already includes it; for local runs install ffmpeg or set `FFMPEG_PATH` (see `.env.example`). On the results screen, your browser renders the MP4 itself when it supports MP4 recording (recent Chrome or Safari); otherwise the server produces it with ffmpeg, and WebM in the browser is the last resort.
 
 ---
 
@@ -361,7 +364,7 @@ This shows ffmpeg, Deepgram, WhisperX and the LLM endpoint, and lists whether yo
 │   ├── clips.js        Clip library: folder clips (videos + JSON scripts) + community clips & uploads
 │   ├── video-export.js Server-side MP4 download: ffmpeg mixes the clip audio/backing track with the chosen takes
 │   ├── discord.js      Optional Discord OAuth login, signed session cookie, /api/auth/*
-│   └── bot.js          Optional Discord bot: /dub slash command → room for the voice channel
+│   └── bot.js          Optional Discord bot: /dub slash command → room + temporary voice channel
 ├── clips/
 │   ├── README.md       How the clips folder works (video + script JSON format)
 │   └── *.mp4/*.json    Your video clips and their scripts (empty by default)
@@ -370,11 +373,11 @@ This shows ffmpeg, Deepgram, WhisperX and the LLM endpoint, and lists whether yo
 │   └── pack-lib.mjs    Pure helpers for the packer (line timing, line limits, cut choice, ZIP writer)
 ├── src/
 │   ├── pages/          Home, Room (join gate + phase router), Maker (Clip Maker / script editor)
-│   ├── components/     Lobby, Recorder, LineGuide (waveform + pitch canvas), GreenRoom, Premiere,
+│   ├── components/     Lobby, Recorder, LineGuide (overlap waveform canvas), GreenRoom, Premiere,
 │   │                   Voting, Results, Stage (video), ClipPreview, Chat, ReactionLayer,
 │   │                   MicSettings, Bits (modal/avatar/toasts…)
 │   ├── lib/            audio.ts (mic, capture, decode, WAV render, audio ctx), guide.ts (line waveform
-│   │                   + pitch analysis), score.ts, socket.ts, actions.ts, util.ts
+│   │                   analysis), score.ts, socket.ts, actions.ts, util.ts
 │   ├── styles.css      Hand-written design system (no CSS framework): theme tokens for the five palettes, fluid layout, container queries
 │   ├── App.tsx         Routing, socket lifecycle, session rejoin
 │   └── main.tsx        Entry point + fonts
@@ -393,10 +396,10 @@ This shows ffmpeg, Deepgram, WhisperX and the LLM endpoint, and lists whether yo
 
 - **Stack:** Node 22, Express 5, Socket.IO 4, React 19, Vite 8, TypeScript 5.9. Plain ESM JavaScript on the server; hand-written CSS with theme tokens (all colours come from CSS custom properties, one set per theme); self-hosted fonts (Anton + Inter via `@fontsource`). No native dependencies.
 - **Rooms are server-authoritative and in-memory.** The server owns phases, takes metadata, timers, votes and results, and broadcasts a serialized `room:state` snapshot to everyone in the room. Client clocks are mapped to the server clock (`serverNow`) so the premiere starts at the same moment on every screen.
-- **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score, live waveform/pitch/meter). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately from the cut start time. The original video audio is ducked under played takes, or a `.backing` track from `clips/` is scheduled through the same audio context.
+- **Audio:** recording uses `MediaRecorder` + `AnalyserNode` (voice-onset detection, timing score, live waveform and level meter). Takes are uploaded to the server as binary over Socket.IO and served from `GET /api/takes/:id` (they are kept in memory and expire with the room). The premiere decodes each chosen take with Web Audio and schedules it sample-accurately from the cut start time. The original video audio is ducked under played takes, or a `.backing` track from `clips/` is scheduled through the same audio context.
 - **Talk-part detection:** `server/speech.js` asks ffmpeg for 16 kHz mono PCM of the clip, passes it through a 250–3400 Hz band-pass, measures energy in 20 ms frames, and uses an adaptive noise floor / peak with hysteresis, short-gap merging and padding to find speech segments. It is a small heuristic (no ML models) meant for a Raspberry Pi; results are cached per file and one ffmpeg job runs at a time.
-- **Video clips:** the stage is a plain `<video>` element. Folder clips are served from `/clips/<file>` with range requests; the recording screen decodes the clip's own audio track with `decodeAudioData` (cached per clip) and analyses each line into loudness peaks and a pitch contour (`src/lib/guide.ts`) for the `LineGuide` canvas. *🎧 Listen & record* plays the original line with the video unmuted, then mutes it and opens the mic on cue; *🎙 Record silently* records over the silent guide.
-- **Discord:** `server/discord.js` handles OAuth2 (`identify guilds guilds.members.read`), resolves the guild nickname/avatar, and stores a signed HttpOnly cookie. Socket.IO verifies that cookie on connect; logged-in players always use the Discord server name/avatar in rooms and claim their reserved seat by Discord id. `server/bot.js` (discord.js) handles `/dub` and calls `POST /api/discord/room` with `x-bot-token`.
+- **Video clips:** the stage is a plain `<video>` element. Folder clips are served from `/clips/<file>` with range requests; the recording screen decodes the clip's own audio track with `decodeAudioData` (cached per clip) and analyses each line into loudness peaks (`src/lib/guide.ts`) for the `LineGuide` overlap-waveform canvas. *🎧 Listen & record* plays the original line with the video unmuted, then mutes it and opens the mic on cue; *● Start recording* (or `R`) records over the silent guide.
+- **Discord:** `server/discord.js` handles OAuth2 (`identify guilds guilds.members.read`), resolves the guild nickname/avatar, and stores a signed HttpOnly cookie. Socket.IO verifies that cookie on connect; logged-in players always use the Discord server name/avatar in rooms and claim their reserved seat by Discord id. `server/bot.js` (discord.js) handles `/dub`, calls `POST /api/discord/room` with `x-bot-token`, creates a temporary voice channel, moves the callers there, and deletes the channel when it is empty.
 - **Reconnection:** the browser keeps `{code, playerId, token}` in `sessionStorage`. On reconnect it rejoins with the token and keeps its seat and takes. Opening the same seat in a second tab replaces the first tab.
 - **Persistence:** only the community clip library is persisted (`DATA_DIR/clips.json` + `DATA_DIR/uploads/`). Rooms and takes are intentionally ephemeral.
 

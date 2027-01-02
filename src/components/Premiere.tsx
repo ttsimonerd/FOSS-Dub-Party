@@ -6,7 +6,7 @@ import { loadClipAudio } from '../lib/guide';
 import { Avatar } from './Bits';
 import { Stage } from './Stage';
 import { ReactionBar, useReactionKeys } from './ReactionLayer';
-import { chosenTakeForLine, cls, formatTime, playerById } from '../lib/util';
+import { chosenTakeForLine, cls, formatTime, partLabels, playerById } from '../lib/util';
 
 type Props = { room: RoomState; me: string; isHost: boolean };
 
@@ -15,6 +15,14 @@ type PlayPhase = 'preparing' | 'countdown' | 'playing' | 'ended';
 export function Premiere({ room, me, isHost }: Props) {
   const pre = room.premiere!;
   const clip = room.clip;
+  const parts = useMemo(
+    () =>
+      room.parts?.length
+        ? room.parts
+        : clip.lines.map((line, lineIndex) => ({ lineIndex, start: line.start, end: line.end, ownerId: '' })),
+    [room.parts, clip.lines],
+  );
+  const labels = useMemo(() => partLabels(room), [room]);
 
   const [phase, setPhase] = useState<PlayPhase>('preparing');
   const [time, setTime] = useState(0);
@@ -110,6 +118,7 @@ export function Premiere({ room, me, isHost }: Props) {
           setPhase('playing');
           const takeLines = takeLinesRef.current;
           const useVideoSound = soundModeRef.current === 'video';
+          const duckParts = parts;
           const loop = () => {
             if (cancelled) return;
             const t = (performance.now() - startPerf) / 1000;
@@ -122,8 +131,8 @@ export function Premiere({ room, me, isHost }: Props) {
             if (useVideoSound && v) {
               // Keep the clip's own sound (voice + background) audible; duck it under a played dub take.
               let target = 0.95;
-              for (let i = 0; i < clip.lines.length; i++) {
-                const l = clip.lines[i];
+              for (let i = 0; i < duckParts.length; i++) {
+                const l = duckParts[i];
                 if (t >= l.start && t < l.end && takeLines.has(i)) {
                   target = 0.2;
                   break;
@@ -156,9 +165,9 @@ export function Premiere({ room, me, isHost }: Props) {
 
   const activeIndex = useMemo(() => {
     if (phase !== 'playing') return -1;
-    return clip.lines.findIndex((l) => time >= l.start && time < l.end);
-  }, [clip, time, phase]);
-  const activeLine = activeIndex >= 0 ? clip.lines[activeIndex] : null;
+    return parts.findIndex((l) => time >= l.start && time < l.end);
+  }, [parts, time, phase]);
+  const activeLine = activeIndex >= 0 ? parts[activeIndex] : null;
   const activeTake = activeLine ? chosenTakeForLine(room.takes, activeIndex) : null;
   const activePlayer = activeTake ? playerById(room, activeTake.playerId) : null;
 
@@ -246,8 +255,8 @@ export function Premiere({ room, me, isHost }: Props) {
                 </div>
                 <div className="speaker-meta">
                   {activeTake
-                    ? `Line ${activeIndex + 1} · timing ${activeTake.score}`
-                    : `Line ${activeIndex + 1} · no take`}
+                    ? `${labels[activeIndex] || `Line ${activeIndex + 1}`} · timing ${activeTake.score}`
+                    : `${labels[activeIndex] || `Line ${activeIndex + 1}`} · no take`}
                 </div>
               </div>
             </div>

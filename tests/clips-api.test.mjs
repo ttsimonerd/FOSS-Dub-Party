@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createClipStore } from '../server/clips.js';
-import { startServer } from './helpers.mjs';
+import { sleep, startServer } from './helpers.mjs';
 
 const OWNER = 'test-owner-token-123456';
 
@@ -415,4 +415,148 @@ test('legacy community clips with captions and characters still load', (t) => {
   assert.equal(store.findCustom('custom_legacy001').lines.length, 2);
   store.refresh();
   assert.deepEqual(store.list().custom[0].lines, [{ start: 1, end: 3 }, { start: 4, end: 6 }]);
+});
+
+test('Discord bot: /dub moves everyone into a temporary voice channel and deletes it when empty', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.stop());
+  const { EventEmitter } = await import('node:events');
+  const { attachDubBot } = await import('../server/bot.js');
+
+  const client = new EventEmitter();
+  const channels = new Map();
+  const created = [];
+  const guild = {
+    id: 'g1',
+    name: 'Test Guild',
+    channels: {
+      cache: channels,
+      async create(opts) {
+        created.push(opts);
+        return makeChannel('temp1', opts.name, opts.parentId);
+      },
+      async fetch(id) {
+        return channels.get(id) ?? null;
+      },
+    },
+    voiceStates: { cache: new Map() },
+  };
+  const makeChannel = (id, name, parentId = 'cat1') => {
+    const channel = {
+      id,
+      name,
+      parentId,
+      members: new Map(),
+      deleted: false,
+      async delete(reason) {
+        this.deleted = true;
+        this.deleteReason = reason;
+        channels.delete(id);
+        client.emit('channelDelete', this);
+      },
+    };
+    channels.set(id, channel);
+    return channel;
+  };
+  const ANA_ID = '111111111111111111';
+  const BEN_ID = '222222222222222222';
+  const BOT_ID = '333333333333333333';
+  const makeMember = (id, username, isBot = false) => {
+    const member = {
+      id,
+      nickname: null,
+      user: { bot: isBot, username, globalName: username },
+      displayAvatarURL: () => `https://cdn.discordapp.com/avatars/${id}/a.png`,
+      voice: {
+        channelId: null,
+        async setChannel(target) {
+          const oldId = member.voice.channelId;
+          const oldChannel = channels.get(oldId);
+          oldChannel?.members.delete(id);
+          if (!target) {
+            member.voice.channelId = null;
+            guild.voiceStates.cache.delete(id);
+            client.emit('voiceStateUpdate', { channelId: oldId, guild, channel: oldChannel }, { channelId: null, guild, channel: null });
+            return;
+          }
+          member.voice.channelId = target.id;
+          target.members.set(id, member);
+          guild.voiceStates.cache.set(id, { id, channelId: target.id, guild });
+          client.emit('voiceStateUpdate', { channelId: oldId, guild, channel: oldChannel }, { channelId: target.id, guild, channel: target });
+        },
+      },
+    };
+    return member;
+  };
+
+  const source = makeChannel('src1', 'Voice Room', 'cat1');
+  const ana = makeMember(ANA_ID, 'Ana');
+  const ben = makeMember(BEN_ID, 'Ben');
+  const botMember = makeMember(BOT_ID, 'DubBot', true);
+  for (const m of [ana, ben, botMember]) {
+    m.voice.channelId = source.id;
+    source.members.set(m.id, m);
+    guild.voiceStates.cache.set(m.id, { id: m.id, channelId: source.id, guild });
+  }
+  const allMembers = new Map([[ANA_ID, ana], [BEN_ID, ben], [BOT_ID, botMember]]);
+  guild.members = {
+    cache: allMembers,
+    async fetch({ user }) {
+      return new Map(user.filter((id) => allMembers.has(id)).map((id) => [id, allMembers.get(id)]));
+    },
+  };
+  client.guilds = { cache: new Map([[guild.id, guild]]) };
+
+  const replies = [];
+  const interaction = {
+    isChatInputCommand: () => true,
+    commandName: 'dub',
+    guild,
+    member: { voice: { channel: source } },
+    user: { id: ANA_ID, username: 'Ana' },
+    deferred: false,
+    replied: false,
+    async deferReply() {
+      this.deferred = true;
+    },
+    async editReply(payload) {
+      replies.push(payload);
+      return payload;
+    },
+  };
+  const logs = [];
+  attachDubBot(client, {
+    token: 'test-bot-token',
+    internalUrl: srv.base,
+    publicUrl: 'http://localhost:3000',
+    graceMs: 20,
+    log: (m) => logs.push(m),
+  });
+
+  const onInteraction = client.listeners('interactionCreate')[0];
+  await onInteraction(interaction);
+
+  assert.equal(replies.length, 1);
+  const content = typeof replies[0] === 'string' ? replies[0] : replies[0].content;
+  const code = /room \*\*([A-Z]{4})\*\*/.exec(content)?.[1];
+  assert.match(code || '', /^[A-Z]{4}$/);
+  assert.match(content, /temporary voice channel <#temp1>/);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].name, `dub-party-${code}`);
+  assert.equal(created[0].type, 2, 'creates a voice channel');
+  assert.equal(created[0].parent, 'cat1');
+  const temp = channels.get('temp1');
+  assert.ok(temp, 'temporary channel exists');
+  assert.deepEqual([...temp.members.keys()].sort(), [ANA_ID, BEN_ID], 'both humans moved to the temporary channel');
+  assert.equal(botMember.voice.channelId, 'src1', 'bots stay where they were');
+  assert.deepEqual([...source.members.keys()], [BOT_ID]);
+
+  await ana.voice.setChannel(null);
+  await sleep(60);
+  assert.equal(temp.deleted, false, 'channel stays while one person is still there');
+  await ben.voice.setChannel(null);
+  await sleep(90);
+  assert.equal(temp.deleted, true, 'channel is deleted after the last person leaves');
+  assert.equal(channels.has('temp1'), false);
+  assert.match(logs.join('\n'), /deleted temporary voice channel/);
 });

@@ -218,14 +218,52 @@ export function registerRealtime({ io, clipStore, takes }) {
     }
   }
 
-  /** Players who act in this round: everyone in the lobby at round start. */
+  /** Players who act in this round: everyone who was in the lobby at round start. */
   function candidateIds(room) {
-    return [...room.players.values()].filter((p) => !p.spectating).map((p) => p.id);
+    return [...room.players.values()].filter((p) => !isSpectator(room, p.id)).map((p) => p.id);
   }
 
   function isSpectator(room, playerId) {
     const p = room.players.get(playerId);
-    return !p || !!p.spectating;
+    if (!p) return true;
+    if (p.spectating) return true;
+    // A player who missed the round start has no lines: they watch this round and join the next one.
+    if (room.parts.length > 0 && ['recording', 'premiere', 'voting', 'results'].includes(room.phase)) {
+      return !room.parts.some((part) => part.ownerId === playerId);
+    }
+    return false;
+  }
+
+  /**
+   * Give every connected player their own part of the clip. Lines go round-robin
+   * in random player order. If there are more players than lines, split the
+   * longest lines in half until every player has a part.
+   */
+  function assignParts(room) {
+    const players = [...room.players.values()].filter((p) => p.connected && !p.spectating);
+    for (let i = players.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [players[i], players[j]] = [players[j], players[i]];
+    }
+    const pieces = room.clip.lines.map((line, lineIndex) => ({ lineIndex, start: line.start, end: line.end }));
+    while (players.length > 0 && pieces.length < players.length) {
+      let longest = 0;
+      for (let i = 1; i < pieces.length; i++) {
+        if (pieces[i].end - pieces[i].start > pieces[longest].end - pieces[longest].start) longest = i;
+      }
+      const part = pieces[longest];
+      if (!part || part.end - part.start < 0.5) break;
+      const mid = Math.round(((part.start + part.end) / 2) * 100) / 100;
+      pieces.splice(longest, 1, { ...part, end: mid }, { ...part, start: mid });
+    }
+    pieces.sort((a, b) => a.start - b.start || a.end - b.end);
+    room.parts = pieces.map((piece, i) => ({
+      lineIndex: piece.lineIndex,
+      start: piece.start,
+      end: piece.end,
+      ownerId: players.length ? players[i % players.length].id : null,
+    }));
+    return room.parts;
   }
 
   function turnQueue(room) {
@@ -244,6 +282,7 @@ export function registerRealtime({ io, clipStore, takes }) {
     room.results = null;
     room.premiere = null;
     room.mini = { round: 0, state: 'idle', goAt: null, taps: {}, startedBy: null };
+    room.parts = [];
     room.turnQueue = [];
     room.turnPlayerId = null;
     room.votingFinishing = false;
@@ -278,6 +317,7 @@ export function registerRealtime({ io, clipStore, takes }) {
           isSpectator: isSpectator(room, p.id),
         })),
       clip: publicClip(room.clip),
+      parts: (room.parts || []).map((part) => ({ lineIndex: part.lineIndex, start: part.start, end: part.end, ownerId: part.ownerId })),
       takes: [...room.takes.values()].map((t) => ({
         id: t.id,
         playerId: t.playerId,
@@ -372,6 +412,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       settings: { ...DEFAULT_SETTINGS, isPublic: solo ? false : !!isPublic },
       players: new Map([[player.id, player]]),
       clip,
+      parts: [],
       takes: new Map(),
       takeBytes: 0,
       chat: [],
@@ -525,6 +566,7 @@ export function registerRealtime({ io, clipStore, takes }) {
       settings: { ...DEFAULT_SETTINGS, isPublic: false },
       players,
       clip,
+      parts: [],
       takes: new Map(),
       takeBytes: 0,
       chat: [],
@@ -557,6 +599,7 @@ export function registerRealtime({ io, clipStore, takes }) {
     clearRound(room);
     room.phase = 'recording';
     room.recordingStartedAt = Date.now();
+    assignParts(room);
     room.turnQueue = room.settings.inTurns ? turnQueue(room) : [];
     room.turnPlayerId = room.settings.inTurns ? room.turnQueue[0] || null : null;
     return { ok: true };
@@ -662,17 +705,26 @@ export function registerRealtime({ io, clipStore, takes }) {
     return chosen;
   }
 
-  /** The take that plays for each line at the premiere (starred wins, otherwise the newest). */
+  /** The take that plays for each part at the premiere (starred wins, otherwise the newest). */
   function premiereTakes(room) {
     const chosen = [];
-    for (let idx = 0; idx < room.clip.lines.length; idx++) {
+    const parts = room.parts && room.parts.length
+      ? room.parts
+      : room.clip.lines.map((line, lineIndex) => ({ lineIndex, start: line.start, end: line.end, ownerId: null }));
+    for (let idx = 0; idx < parts.length; idx++) {
       const all = [...room.takes.values()].filter((t) => t.lineIndex === idx);
       if (!all.length) continue;
       const starred = all.filter((t) => t.starred).sort((a, b) => b.createdAt - a.createdAt);
       const take = starred[0] || [...all].sort((a, b) => b.createdAt - a.createdAt)[0];
       const stored = takes.get(take.id);
       if (!stored) continue;
-      chosen.push({ lineIndex: idx, line: room.clip.lines[idx], take, buffer: stored.buffer, mime: stored.mime });
+      chosen.push({
+        lineIndex: idx,
+        line: { start: parts[idx].start, end: parts[idx].end },
+        take,
+        buffer: stored.buffer,
+        mime: stored.mime,
+      });
     }
     return chosen;
   }
@@ -689,22 +741,28 @@ export function registerRealtime({ io, clipStore, takes }) {
 
     // Dub Score: average timing score of each player's chosen takes. Timing only.
     const chosen = chosenTakes(room);
+    const parts = room.parts && room.parts.length
+      ? room.parts
+      : room.clip.lines.map((line, lineIndex) => ({ lineIndex, start: line.start, end: line.end, ownerId: null }));
     const dubScores = [];
     for (const pid of candidates) {
       let sum = 0;
       let n = 0;
-      for (let idx = 0; idx < clip.lines.length; idx++) {
+      let lines = 0;
+      parts.forEach((part, idx) => {
+        if (part.ownerId !== pid) return;
+        lines++;
         const take = chosen.get(`${pid}:${idx}`);
         if (take) {
           sum += take.score;
           n++;
         }
-      }
+      });
       dubScores.push({
         playerId: pid,
         score: n > 0 ? Math.round(sum / n) : 0,
         takesCounted: n,
-        lines: clip.lines.length,
+        lines,
       });
     }
     const scored = dubScores.filter((d) => d.takesCounted > 0);
@@ -943,14 +1001,17 @@ export function registerRealtime({ io, clipStore, takes }) {
         const { room, player } = getCtx(socket);
         if (!room) return fail(cb, 'You are not in a party.');
         if (room.phase !== 'recording') return fail(cb, 'Recording is not active.');
-        if (player.spectating) return fail(cb, 'You are watching this round. Join the next round to record.');
+        if (player.spectating || isSpectator(room, player.id)) return fail(cb, 'You are watching this round. Join the next round to record.');
         if (player.done) return fail(cb, 'You already finished your takes.');
         if (room.settings.inTurns && room.turnPlayerId !== player.id) {
           return fail(cb, "It's not your turn yet. Wait for your cue in the green room.");
         }
         const lineIndex = Number(payload.lineIndex);
-        const lines = room.clip.lines;
-        if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= lines.length) return fail(cb, 'Unknown line.');
+        const parts = room.parts || [];
+        if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= parts.length) return fail(cb, 'Unknown line.');
+        if (parts[lineIndex].ownerId !== player.id) {
+          return fail(cb, 'That part belongs to another player this round. Record your own lines.');
+        }
         let buffer;
         if (Buffer.isBuffer(payload.buffer)) buffer = payload.buffer;
         else if (payload.buffer instanceof ArrayBuffer) buffer = Buffer.from(payload.buffer);
@@ -1038,17 +1099,15 @@ export function registerRealtime({ io, clipStore, takes }) {
         if (room.settings.inTurns && room.turnPlayerId !== player.id) {
           return fail(cb, "It's not your turn yet.");
         }
-        if (player.spectating) return fail(cb, 'You are watching this round. Join the next round to record.');
+        if (player.spectating || isSpectator(room, player.id)) return fail(cb, 'You are watching this round. Join the next round to record.');
+        const myParts = [];
+        (room.parts || []).forEach((part, idx) => {
+          if (part.ownerId === player.id) myParts.push(idx);
+        });
         const myTakes = [...room.takes.values()].filter((t) => t.playerId === player.id);
-        const covered = room.clip.lines.every((_, idx) => [...room.takes.values()].some((t) => t.lineIndex === idx));
-        if (!covered) {
-          const missing = room.clip.lines.filter((_, idx) => ![...room.takes.values()].some((t) => t.lineIndex === idx)).length;
-          if (room.settings.inTurns && myTakes.length === 0) {
-            return fail(cb, 'Record at least one line before you finish your turn.');
-          }
-          if (!room.settings.inTurns) {
-            return fail(cb, `Record at least one take for all lines first (${missing} left).`);
-          }
+        const missing = myParts.filter((idx) => !myTakes.some((t) => t.lineIndex === idx)).length;
+        if (missing > 0) {
+          return fail(cb, `Record a take for each of your lines first (${missing} left).`);
         }
         player.done = true;
         let allDone;

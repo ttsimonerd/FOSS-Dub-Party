@@ -293,7 +293,7 @@ export function Lobby({ room, me, isHost }: Props) {
           <span className="small muted">
             {room.isSolo
               ? 'You will record every line yourself, then watch your premiere.'
-              : 'Anyone can record any line blind — no one hears the others until the premiere.'}
+              : 'Each player gets their own lines to record — no one hears the others until the premiere.'}
           </span>
         </div>
         {isHost ? (

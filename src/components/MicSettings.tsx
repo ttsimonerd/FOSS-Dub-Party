@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MicPrefs } from '../types';
-import { acquireMic, listMics, micErrorMessage, readRms, type MicSession } from '../lib/audio';
+import { acquireMic, isInsecureMicContext, listMics, micErrorMessage, readRms, unlockAudio, type MicSession } from '../lib/audio';
 
 type Props = { mic: MicPrefs; onMic: (m: MicPrefs) => void };
 
@@ -42,11 +42,14 @@ export function MicSettings({ mic, onMic }: Props) {
 
   useEffect(() => () => stopTest(), [stopTest]);
 
+  const insecure = isInsecureMicContext();
+
   const startTest = async () => {
     if (testing) {
       stopTest();
       return;
     }
+    unlockAudio();
     setStatus('Opening the microphone…');
     try {
       const sess = await acquireMic(mic);
@@ -69,6 +72,11 @@ export function MicSettings({ mic, onMic }: Props) {
 
   return (
     <div className="mic-settings">
+      {insecure && (
+        <div className="alert alert-err" role="alert">
+          <strong>Microphone needs HTTPS.</strong> This page uses plain HTTP, so your browser hides the microphone. Open Dub Party with an https:// address (for example a tunnel or HTTPS proxy) and try again.
+        </div>
+      )}
       <div className="field">
         <label htmlFor="mic-device">Microphone</label>
         <select id="mic-device" value={mic.deviceId} onChange={(e) => onMic({ ...mic, deviceId: e.target.value })}>
@@ -101,6 +109,15 @@ export function MicSettings({ mic, onMic }: Props) {
         <span className="small muted">Strong adds a high-pass, low-pass and gentle compressor in your browser before recording.</span>
       </div>
 
+      <label className="check-line">
+        <input
+          type="checkbox"
+          checked={!!mic.playOriginal}
+          onChange={(e) => onMic({ ...mic, playOriginal: e.target.checked })}
+        />
+        <span>Play original audio while recording (use headphones to avoid echo)</span>
+      </label>
+
       <div className="field">
         <label htmlFor="mic-offset">
           Mic timing nudge: <span className="mono">{mic.micOffsetMs > 0 ? '+' : ''}{mic.micOffsetMs} ms</span>
@@ -124,7 +141,7 @@ export function MicSettings({ mic, onMic }: Props) {
       </div>
 
       <div className="mic-test">
-        <button type="button" className={testing ? 'btn btn-danger' : 'btn btn-cyan'} onClick={() => void startTest()}>
+        <button type="button" className={testing ? 'btn btn-danger' : 'btn btn-cyan'} onClick={() => void startTest()} disabled={insecure}>
           {testing ? '■ Stop test' : '🎙 Test my mic'}
         </button>
         {testing && (

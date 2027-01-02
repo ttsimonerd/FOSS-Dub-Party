@@ -11,7 +11,7 @@ export const AVATAR_COLORS = ['#ff6fb5', '#ffd23f', '#35d4f0', '#4ade80', '#c084
 export const REACTION_EMOJIS = ['😂', '😱', '🔥', '👏', '💀', '🎉', '❤️', '😎', '🤣', '👀'];
 
 export const DEFAULT_PROFILE: Profile = { name: '', emoji: '🙂', color: '#ff6fb5' };
-export const DEFAULT_MIC: MicPrefs = { deviceId: '', noise: 'standard', micOffsetMs: 0 };
+export const DEFAULT_MIC: MicPrefs = { deviceId: '', noise: 'standard', micOffsetMs: 0, playOriginal: false };
 
 export function cls(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
@@ -211,25 +211,53 @@ export function chosenTakeForLine(takes: TakeMeta[], lineIndex: number): TakeMet
   return [...all].sort((a, b) => b.createdAt - a.createdAt)[0];
 }
 
+/**
+ * Labels for every part of this round ("Line 2" or "Line 2 · part 1" when a line
+ * is split between players). Falls back to the clip lines before the round starts.
+ */
+export function partLabels(room: RoomState): string[] {
+  const parts = room.parts?.length
+    ? room.parts
+    : room.clip.lines.map((line, lineIndex) => ({ lineIndex, start: line.start, end: line.end, ownerId: '' }));
+  const counts = new Map<number, number>();
+  for (const p of parts) counts.set(p.lineIndex, (counts.get(p.lineIndex) || 0) + 1);
+  const seen = new Map<number, number>();
+  return parts.map((p) => {
+    const n = (seen.get(p.lineIndex) || 0) + 1;
+    seen.set(p.lineIndex, n);
+    return (counts.get(p.lineIndex) || 1) > 1 ? `Line ${p.lineIndex + 1} · part ${n}` : `Line ${p.lineIndex + 1}`;
+  });
+}
+
 export type ScheduledLine = {
   lineIndex: number;
   line: Line;
   take: TakeMeta | null;
 };
 
-/** Every line in order, with the take that should play at the premiere. */
+/** Every part in order, with the take that should play at the premiere. */
 export function buildSchedule(room: RoomState): ScheduledLine[] {
-  return room.clip.lines.map((line, lineIndex) => ({
+  const parts = room.parts?.length
+    ? room.parts
+    : room.clip.lines.map((line, lineIndex) => ({ lineIndex, start: line.start, end: line.end, ownerId: '' }));
+  return parts.map((part, lineIndex) => ({
     lineIndex,
-    line,
+    line: { start: part.start, end: part.end },
     take: chosenTakeForLine(room.takes, lineIndex),
   }));
 }
 
-export function linesForPlayer(room: RoomState, playerId: string): Array<{ lineIndex: number; line: Line }> {
+/** The parts this player records this round (empty for spectators). */
+export function linesForPlayer(room: RoomState, playerId: string): Array<{ lineIndex: number; line: Line; label: string }> {
   const player = room.players.find((p) => p.id === playerId);
-  if (!player || player.isSpectator) return [];
-  return room.clip.lines.map((line, lineIndex) => ({ lineIndex, line }));
+  if (!player || player.isSpectator || !room.parts?.length) return [];
+  const labels = partLabels(room);
+  const out: Array<{ lineIndex: number; line: Line; label: string }> = [];
+  room.parts.forEach((part, idx) => {
+    if (part.ownerId !== playerId) return;
+    out.push({ lineIndex: idx, line: { start: part.start, end: part.end }, label: labels[idx] });
+  });
+  return out;
 }
 
 export function scoreLabel(score: number): string {

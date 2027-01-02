@@ -39,9 +39,20 @@ export type Settings = {
   isPublic: boolean;
 };
 
+/** One part of the clip for this round. Index in RoomState.parts is the id used by takes. */
+export type LinePart = {
+  /** Original clip line (for labels). */
+  lineIndex: number;
+  start: number;
+  end: number;
+  /** Player who records this part. */
+  ownerId: string;
+};
+
 export type TakeMeta = {
   id: string;
   playerId: string;
+  /** Part index in RoomState.parts. */
   lineIndex: number;
   score: number;
   durationMs: number;
@@ -109,6 +120,8 @@ export type RoomState = {
   maxPlayers: number;
   players: Player[];
   clip: Clip;
+  /** Line parts assigned to players for this round (empty in the lobby). */
+  parts: LinePart[];
   takes: TakeMeta[];
   turnPlayerId: string | null;
   turnQueue: string[];
@@ -132,6 +145,8 @@ export type MicPrefs = {
   deviceId: string;
   noise: 'off' | 'standard' | 'strong';
   micOffsetMs: number;
+  /** Play the original clip audio while recording. */
+  playOriginal: boolean;
 };
 
 export type Session = {

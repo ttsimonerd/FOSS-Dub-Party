@@ -176,7 +176,9 @@ export function GreenRoom({ room, me, isHost }: Props) {
                       {p.name}
                       {p.id === me && <span className="you-tag">you</span>}
                     </strong>
-                    <span className="small muted">All lines open</span>
+                    <span className="small muted">
+                      {total === 0 ? 'No lines this round' : `${total} ${plural(total, 'line')} assigned`}
+                    </span>
                   </div>
                   <div className="actor-state">
                     {done ? (
@@ -282,7 +284,7 @@ export function GreenRoom({ room, me, isHost }: Props) {
                 return (
                   <div key={l.lineIndex} className="my-take-row">
                     <div className="my-take-info">
-                      <span className="small muted">Line {l.lineIndex + 1}</span>
+                      <span className="small muted">{l.label || `Line ${l.lineIndex + 1}`}</span>
                     </div>
                     {take ? (
                       <>

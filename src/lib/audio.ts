@@ -46,8 +46,16 @@ export async function listMics(): Promise<MediaDeviceInfo[]> {
   }
 }
 
+/** True when the page is not a secure context (plain HTTP on a LAN address, for example). Browsers hide the microphone there. */
+export function isInsecureMicContext(): boolean {
+  return typeof window !== 'undefined' && window.isSecureContext === false;
+}
+
 export function micErrorMessage(err: unknown): string {
   const name = (err as { name?: string })?.name || '';
+  if (isInsecureMicContext() || name === 'InsecureContextError') {
+    return 'Your browser blocks the microphone on an insecure (HTTP) page. Open Dub Party with an https:// address to use your microphone.';
+  }
   if (name === 'NotAllowedError' || name === 'SecurityError') {
     return 'Microphone access was blocked. Allow the mic in your browser settings and try again.';
   }
@@ -61,10 +69,14 @@ export function micErrorMessage(err: unknown): string {
 }
 
 export async function acquireMic(prefs: MicPrefs): Promise<MicSession> {
+  if (isInsecureMicContext()) {
+    throw Object.assign(new Error('insecure context'), { name: 'InsecureContextError' });
+  }
   if (!navigator.mediaDevices?.getUserMedia) {
     throw Object.assign(new Error('unsupported'), { name: 'NotSupportedError' });
   }
   const ctx = getAudioCtx();
+  if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
   const base: MediaTrackConstraints = {
     echoCancellation: prefs.noise !== 'off',
     noiseSuppression: prefs.noise !== 'off',

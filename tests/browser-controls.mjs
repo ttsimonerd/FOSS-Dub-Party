@@ -143,7 +143,7 @@ async function main() {
       await page.context().close();
     }
 
-    step('Lobby has no casting controls and says anyone can record any line');
+    step('Lobby has no casting controls and says each player gets their own lines');
     {
       const page = await newPage(browser, srv.base, PROFILE, { onError: trackErrors('lobby') });
       await page.waitForSelector('.tile-host');
@@ -156,14 +156,31 @@ async function main() {
         'lobby still shows casting controls',
       );
       const text = await page.locator('.lobby').innerText();
-      assert(/anyone can record any line/i.test(text), 'lobby does not say that anyone can record any line');
+      assert(/each player gets their own lines/i.test(text), 'lobby does not say that each player gets their own lines');
       await page.locator('.start-bar .btn-big').click();
       await page.waitForSelector('.recorder');
       assert((await page.locator('.line-tab').count()) > 0, 'recorder did not show any lines');
+      await page.waitForSelector('.cv-original-toggle', { timeout: 8000 });
+      assert((await page.locator('.cv-clip-nav button').count()) === 2, 'recorder is missing Previous/Next clip buttons');
+      assert((await page.locator('.cv-nudge').count()) === 2, 'waveform is missing timing arrows');
+      assert((await page.locator('.cv-original-toggle').count()) === 1, 'recorder is missing the original-during-recording toggle');
       assert((await page.locator('.actor-row, .char-row').count()) === 0, 'recorder still shows character rows');
       assert((await page.locator('.line-text').count()) === 0, 'recorder still shows captions');
       assert(!/You turned her against me/i.test(await page.locator('.recorder').innerText()), 'recorder shows caption text from a legacy clip');
       done('casting controls and character rows are gone');
+      await page.context().close();
+    }
+
+    step('My recordings dialog opens from Home and starts empty');
+    {
+      const page = await newPage(browser, srv.base, PROFILE, { onError: trackErrors('recordings') });
+      await page.waitForSelector('.tile-find');
+      await page.getByRole('button', { name: /My recordings/i }).click();
+      await page.waitForSelector('[role="dialog"]');
+      assert(/No saved dubs yet/i.test(await page.locator('[role="dialog"]').innerText()), 'recordings dialog is not empty on a fresh browser');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+      done('My recordings modal opens and is empty');
       await page.context().close();
     }
 

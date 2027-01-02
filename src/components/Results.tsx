@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { RoomState } from '../types';
 import { act } from '../lib/actions';
 import { downloadBlob, renderDubWav, safeFilePart } from '../lib/audio';
+import { canExportMp4InBrowser, canExportVideoInBrowser, renderDubVideoInBrowser } from '../lib/browserExport';
+import { saveFinishedDub } from '../lib/recordings';
 import { recordRoundResult } from '../lib/stats';
 import { renderShareCard } from '../lib/shareCard';
 import { toast } from '../lib/toast';
@@ -16,13 +18,28 @@ export function Results({ room, me, isHost }: Props) {
   const clip = room.clip;
   const [downloading, setDownloading] = useState(false);
   const [mp4Busy, setMp4Busy] = useState(false);
+  const [mp4Progress, setMp4Progress] = useState(0);
   const [cardBusy, setCardBusy] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
+  const [savedDub, setSavedDub] = useState<'saving' | 'saved' | 'exists' | 'unavailable' | 'error' | null>(null);
   useReactionKeys(true);
 
   useEffect(() => {
     // Count this finished round once and keep local player stats in the browser.
     recordRoundResult(room, me);
+    // Save the mixed dub to My recordings in this browser only.
+    let alive = true;
+    setSavedDub('saving');
+    void saveFinishedDub(room, me)
+      .then((state) => {
+        if (alive) setSavedDub(state);
+      })
+      .catch(() => {
+        if (alive) setSavedDub('error');
+      });
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.code, res.finishedAt, me]);
 
@@ -47,27 +64,63 @@ export function Results({ room, me, isHost }: Props) {
   const downloadMp4 = async () => {
     if (mp4Busy) return;
     setMp4Busy(true);
-    toast('Mixing the clip and your takes into an MP4…', 'info');
+    setMp4Progress(0);
+    const baseName = `dub-party-${safeFilePart(clip.id)}`;
     try {
-      const response = await fetch(`/api/rooms/${encodeURIComponent(room.code)}/dub.mp4`);
-      if (!response.ok) {
-        let message = 'Could not build the video. Try the WAV download instead.';
+      const browserCanMp4 = canExportMp4InBrowser();
+      if (browserCanMp4) {
+        // First choice: render the MP4 right here in the browser (no ffmpeg needed).
+        toast('Rendering the video in your browser…', 'info');
+        try {
+          const out = await renderDubVideoInBrowser(room, { onProgress: setMp4Progress });
+          downloadBlob(out.blob, `${baseName}.${out.extension}`);
+          toast('Video ready — check your downloads folder!', 'ok');
+          return;
+        } catch (err) {
+          console.warn('[browser-export]', err);
+        }
+      }
+
+      // Server export (needs ffmpeg), or the fallback when the browser cannot record MP4.
+      toast('Mixing the clip and your takes into an MP4…', 'info');
+      let message = 'Could not build the video. Try the WAV download instead.';
+      try {
+        const response = await fetch(`/api/rooms/${encodeURIComponent(room.code)}/dub.mp4`);
+        if (response.ok) {
+          const blob = await response.blob();
+          downloadBlob(blob, `${baseName}.mp4`);
+          toast('Video ready — check your downloads folder!', 'ok');
+          return;
+        }
         try {
           const data = (await response.json()) as { error?: string };
           if (data?.error) message = data.error;
         } catch {
           /* not a JSON error */
         }
-        toast(message, 'err');
-        return;
+      } catch {
+        message = 'Could not reach the server for the video.';
       }
-      const blob = await response.blob();
-      downloadBlob(blob, `dub-party-${safeFilePart(clip.id)}.mp4`);
-      toast('Video ready — check your downloads folder!', 'ok');
-    } catch {
-      toast('Could not download the video. Check your connection and try again.', 'err');
+
+      // Last resort: browser WebM.
+      if (!browserCanMp4 && canExportVideoInBrowser()) {
+        toast('Your browser cannot encode MP4. Rendering a WebM video instead…', 'info');
+        try {
+          const out = await renderDubVideoInBrowser(room, { onProgress: setMp4Progress });
+          downloadBlob(out.blob, `${baseName}.${out.extension}`);
+          toast(
+            out.extension === 'mp4' ? 'Video ready — check your downloads folder!' : 'Your browser saved a WebM video — check your downloads folder!',
+            'ok',
+          );
+          return;
+        } catch (err) {
+          console.warn('[browser-export]', err);
+        }
+      }
+      toast(message, 'err');
     } finally {
       setMp4Busy(false);
+      setMp4Progress(0);
     }
   };
 
@@ -208,7 +261,11 @@ export function Results({ room, me, isHost }: Props) {
             return (
               <>
                 <button type="button" className="btn btn-cyan" onClick={() => void downloadMp4()} disabled={mp4Busy}>
-                  {mp4Busy ? 'Rendering video…' : '🎬 Download dubbed video (MP4)'}
+                  {mp4Busy
+                    ? mp4Progress > 0
+                      ? `Rendering video… ${Math.round(mp4Progress * 100)}%`
+                      : 'Rendering video…'
+                    : '🎬 Download dubbed video (MP4)'}
                 </button>
                 <button type="button" className="btn" onClick={() => void download()} disabled={downloading}>
                   {downloading ? 'Mixing…' : '⬇️ Download full cut.wav'}
@@ -223,9 +280,18 @@ export function Results({ room, me, isHost }: Props) {
           <ReactionBar />
         </div>
         <p className="small muted">
-          MP4: the clip with your chosen takes mixed by the server (needs ffmpeg). WAV: audio-only, built in your browser. PNG: a
-          results card with the clip title and winners.
+          MP4: the clip with your chosen takes. Your browser renders it when it can record MP4 (recent Chrome or Safari); otherwise the
+          server mixes it with ffmpeg. WAV: audio-only, built in your browser. PNG: a results card with the clip title and winners.
         </p>
+        {savedDub && (
+          <p className="small muted saved-dub-note" role="status">
+            {savedDub === 'saving' && '💾 Saving this dub to My recordings in this browser…'}
+            {savedDub === 'saved' && '💾 Saved to My recordings in this browser.'}
+            {savedDub === 'exists' && '💾 This dub is in My recordings in this browser.'}
+            {savedDub === 'unavailable' && 'Could not save this dub to My recordings (browser storage is full or private mode).'}
+            {savedDub === 'error' && 'Could not save this dub to My recordings.'}
+          </p>
+        )}
       </section>
 
       <div className="results-foot">
